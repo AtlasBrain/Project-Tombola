@@ -134,6 +134,79 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+## Step 2 — State + protocol init
+
+### D-017 — `initialize_protocol` gated by BPF Upgradeable Loader upgrade authority
+
+- **Decision:** `initialize_protocol` requires the signer to equal `program_data.upgrade_authority_address`. Implemented via two Anchor account constraints on `Account<'info, ProgramData>` referencing `Program<'info, crate::program::Raffle>::programdata_address()`.
+- **Spec said:** spec lists no auth requirement on the instruction itself but requires "no authority/admin keys with pool-mutation power" globally (line 235). It doesn't pin down how the FIRST init call is gated.
+- **Why we picked this:** the only post-deploy time when an attacker can race the deployer is between deploy and first init. Without a check, anyone could front-run init with their own treasury pubkey. Tying the gate to the BPF upgrade authority means whoever deployed the program (already privileged by Solana itself) is the only one who can run init — no extra signer to manage.
+- **What we explicitly rejected:**
+  - **Open + race risk:** simplest but a real footgun on devnet/mainnet. Even if the deployer always wins the race in practice, the protocol shouldn't depend on operational discipline.
+  - **Hardcoded deployer pubkey:** inflexible, harder to test with arbitrary keypairs, requires a recompile+redeploy if the deployer key is rotated.
+- **Operational consequence:** after step 11 deploy, the deployer must run `initialize_protocol` themselves. After init, `initialize_protocol` can never run again (Anchor `init` constraint). The upgrade authority itself is a separate concern handled by Solana's BPF Loader; D-009 already plans to rotate that to the multisig before mainnet.
+- **Date:** 2026-05-07.
+
+### D-018 — PDA seeds — `[b"config"]`, `[b"counter", &[pool_type]]`, `[b"public_pool", &[pool_type], &round.to_le_bytes()]`
+
+- **Decision:** All three PDA seeds defined as `&'static [u8]` constants in `constants.rs` — `CONFIG_SEED`, `COUNTER_SEED`, `PUBLIC_POOL_SEED`.
+- **Why:** Spec § Account structures shows the structs but doesn't pin the seeds. These are the natural minimum-size seeds:
+  - **ProtocolConfig** is a singleton, so a static prefix alone uniquely identifies it.
+  - **PoolTypeCounter** is one per pool type, so prefix + 1 byte pool type. Encoded as `&[pool_type]` (slice form) so Anchor's seed parser accepts it without the `instruction(pool_type: u8)` ceremony getting in the way.
+  - **PublicPool** is one per (pool_type, round), and we use `to_le_bytes()` for the u64 round number — explicit endianness so devnet ↔ mainnet PDAs are deterministic regardless of host architecture.
+- **Round encoding:** little-endian for u64 round_number. Both alternatives (BE / hex string) work; LE is the Solana convention because all native integer sysvars are LE.
+- **Reversibility:** changing any seed is a hard fork — it changes every account's address. Treat these as locked from now on.
+- **Date:** 2026-05-07.
+
+### D-019 — `PoolState` enum lives in `state.rs` alongside the structs that reference it; variant name `AwaitingVrf` (camelCase)
+
+- **Decision:** Single `PoolState { Open, AwaitingVrf, Resolved }` enum colocated with the account structs. Variant renamed from spec's `AwaitingVRF` (line 130) to `AwaitingVrf` to match Rust's `UpperCamelCase` convention; no functional difference.
+- **Why colocate:** The enum is referenced by both `PublicPool` and (in step 8) `PrivatePool`. Putting it in `state.rs` means both structs and the enum sit in one file and one mental model — anyone reading state.rs sees the full lifecycle.
+- **Why `AwaitingVrf`:** Rust naming convention is unambiguous about acronym casing. `AwaitingVRF` triggers a clippy warning. The IDL-facing name will still discriminate cleanly.
+- **Date:** 2026-05-07.
+
+### D-020 — `instructions.rs` does NOT glob re-export modules; lib.rs uses full paths and imports `__client_accounts_*` privately
+
+- **Decision:** `instructions.rs` only declares `pub mod initialize_protocol;` etc. without re-exports. `lib.rs` does `pub use instructions::initialize_protocol::InitializeProtocol;` for the public Account-context type and a private `use ... ::__client_accounts_initialize_protocol;` for Anchor's auto-generated client helper module. Handler calls inside `#[program]` use full paths: `super::instructions::initialize_protocol::handler(...)`.
+- **What this avoids:**
+  - **Glob conflict:** every instruction module has a function named `handler`. A `pub use initialize_protocol::*; pub use initialize_public_pool::*;` chain in `instructions.rs` triggers an `ambiguous glob re-exports` warning — both define `handler`.
+  - **Macro path failure:** Anchor's `#[program]` macro generates code that references `crate::__client_accounts_<instruction_name>`. Those modules are emitted as `pub(crate)` only (so they can't escape the crate), which means we can't `pub use` them. A plain `use` brings them into scope at the crate root, satisfying the macro without leaking them externally.
+- **What we explicitly rejected:**
+  - **Renaming handlers per module** (e.g. `initialize_protocol_handler`): lots of typing, breaks the convention every Anchor 0.x project established.
+  - **Single `instructions.rs` file with all handlers inline:** spec § Repository structure prescribes "One file per instruction" (line 248).
+- **Date:** 2026-05-07.
+
+### D-021 — LiteSVM test harness mutates the upgradeable-loader ProgramData account to inject a chosen upgrade authority
+
+- **Decision:** `programs/raffle/tests/common/mod.rs` provides `svm_with_upgrade_authority(pk)` and `svm_with_funded_deployer()`. Implementation: call `LiteSVM::add_program(...)` (which sets up the upgradeable program + program_data accounts but hardcodes auth=None), then patch the ProgramData account via `set_account` to overwrite bytes 12..45 with `Some(pk)`.
+- **Why:** LiteSVM 0.10 has no API to set the upgrade authority during program load (verified by reading `~/.cargo/registry/src/.../litesvm-0.10.0/src/lib.rs` lines 822–940). The post-load patch approach is the smallest-blast-radius workaround — we never reimplement the program-account layout, only flip one Option<Pubkey>.
+- **Negative-path testing:** `svm_with_upgrade_authority(pk_a)` lets a test seed an authority of `pk_a` and then attempt the call from a different keypair, verifying the constraint actually fires (`initialize_protocol_rejects_caller_who_isnt_upgrade_authority` does exactly this).
+- **TDD-validation step taken:** Temporarily commented out the `program_data` constraint in `initialize_protocol.rs`, confirmed the negative test failed (proving it isn't a placebo), then restored the constraint. This is the discipline mandated by the `superpowers:test-driven-development` skill.
+- **Date:** 2026-05-07.
+
+### D-022 — Test clock pinned to 2026-01-01T00:00:00Z (`1_767_225_600`)
+
+- **Decision:** `common::set_test_clock` writes `unix_timestamp = 1_767_225_600` into the Clock sysvar at SVM construction.
+- **Why:** LiteSVM's default Clock has `unix_timestamp = 0`. Any handler that does `Clock::get()?.unix_timestamp` will read 0, which silently breaks "is X in the future?" checks. Pinning to a real future timestamp lets tests do `now + DURATION_WEEKLY` and stay deterministic.
+- **Picked 2026-01-01 specifically:** far enough in the future that no past-time test trips on negative arithmetic, but not absurd. The constant is exported so tests can assert exact `open_time` values.
+- **Date:** 2026-05-07.
+
+### D-023 — Anchor error codes start at 6000 (`Unauthorized=6000`, `InvalidPoolType=6001`, `InvalidCloseTime=6002`)
+
+- **Decision:** Use Anchor's default error code numbering (no `#[error_code(offset = ...)]` override). Variants are appended to `ErrorCode` in declaration order; tests assert against `Error Number: <code>` strings in transaction logs.
+- **Why:** Anchor's default offset (6000) is well-known and what all client SDKs expect by default. Overriding it is a footgun that breaks every consumer that does `error.code === 6001`.
+- **Implication for future variants:** new errors are *appended* to the enum; never inserted into the middle. Adding a variant in the middle would renumber everything after it — silently breaking on-chain logs and any client code matching by number.
+- **Date:** 2026-05-07.
+
+### D-024 — `initialize_public_pool` does not require `ProtocolConfig` to exist
+
+- **Decision:** The `InitializePublicPool` accounts struct does *not* take the `ProtocolConfig` PDA as input. The four public pools can be initialized in any order relative to `initialize_protocol`.
+- **Why:** the spec lists the two instructions independently (line 200–201) and never requires one to precede the other. The fee-bps and treasury values from `ProtocolConfig` are not used during pool *creation* — they're used during draw fulfillment (step 4). Tying creation to ProtocolConfig would add an unnecessary dependency and one extra account read.
+- **Trade-off:** an attacker could call `initialize_public_pool` before the deployer runs `initialize_protocol`. The pool would be functional but no draws can complete (fulfillment requires the config). When the deployer eventually runs `initialize_protocol`, the existing pool keeps working. No harm. The day-0 launch script (step 11) will run them in a deterministic order anyway.
+- **Date:** 2026-05-07.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:

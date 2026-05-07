@@ -1,3 +1,2 @@
-pub mod initialize;
-
-pub use initialize::*;
+pub mod initialize_protocol;
+pub mod initialize_public_pool;

@@ -5,8 +5,20 @@ pub mod state;
 
 use anchor_lang::prelude::*;
 
+// Make the Account-context structs publicly available at crate root so
+// clients (and the `#[program]` macro's generated code) can reference them.
+// The `__client_accounts_*` helper modules are pub(crate)-only — we bring
+// them into scope with a private `use` so the macro can find them at
+// `crate::__client_accounts_*` without re-exporting them externally.
+pub use instructions::initialize_protocol::InitializeProtocol;
+pub use instructions::initialize_public_pool::InitializePublicPool;
+
+#[allow(unused_imports)]
+use instructions::initialize_protocol::__client_accounts_initialize_protocol;
+#[allow(unused_imports)]
+use instructions::initialize_public_pool::__client_accounts_initialize_public_pool;
+
 pub use constants::*;
-pub use instructions::*;
 pub use state::*;
 
 declare_id!("qWyk54XHmEaRhYCuuhoEPKSWRnucyiUiVJGZJFvZB1M");
@@ -15,7 +27,28 @@ declare_id!("qWyk54XHmEaRhYCuuhoEPKSWRnucyiUiVJGZJFvZB1M");
 pub mod raffle {
     use super::*;
 
-    pub fn initialize(ctx: Context<Initialize>) -> Result<()> {
-        initialize::handler(ctx)
+    /// One-time setup. Writes the global ProtocolConfig PDA. Caller must be
+    /// the program's upgrade authority (verified by Anchor account constraints
+    /// against the BPF Upgradeable Loader's ProgramData account).
+    pub fn initialize_protocol(
+        ctx: Context<InitializeProtocol>,
+        treasury: Pubkey,
+        vrf_oracle: Pubkey,
+    ) -> Result<()> {
+        super::instructions::initialize_protocol::handler(ctx, treasury, vrf_oracle)
+    }
+
+    /// Bootstraps round 1 for a public pool type, creating both its
+    /// PoolTypeCounter (round=1) and the round 1 PublicPool PDA. Permissionless.
+    pub fn initialize_public_pool(
+        ctx: Context<InitializePublicPool>,
+        pool_type: u8,
+        first_close_time: i64,
+    ) -> Result<()> {
+        super::instructions::initialize_public_pool::handler(
+            ctx,
+            pool_type,
+            first_close_time,
+        )
     }
 }
