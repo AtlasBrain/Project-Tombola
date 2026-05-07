@@ -207,6 +207,50 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+## Step 3 — `buy_ticket_public` + `TicketBatch`
+
+### D-025 — One `TicketBatch` per *purchase*, not per (buyer, pool)
+
+- **Decision:** Each call to `buy_ticket_public` mints a fresh `TicketBatch` PDA holding the contiguous ID range minted by *that* call. A buyer who purchases 3, then someone else buys, then them again, ends up with two batches.
+- **Spec said two contradictory things:** Line 158 — "one per (buyer, pool) combination, accumulates as they buy". Line 195 — "iterate through `TicketBatch` accounts for the pool until you find the one whose range contains the ID." If a single batch held all of buyer A's tickets across non-contiguous purchases, line 195's "range contains the ID" lookup wouldn't work because the IDs aren't a single range when other buyers slot in between.
+- **Why we picked per-purchase:** matches line 195's intent, scales without `realloc`, no high-traffic deadlock (the strict "one per (buyer, pool)" reading would force the second purchase to fail whenever anyone bought in between).
+- **Rejected alternatives:**
+  - Strict line-158 reading (one per (buyer, pool)): rejects legitimate purchases at high traffic.
+  - One per (buyer, pool) holding `Vec<(first, last)>`: bloats the account unboundedly, and Anchor's `realloc` for growing accounts is awkward and hits CU limits.
+- **PDA seeds:** `[BATCH_SEED, pool.key().as_ref(), &first_ticket_id.to_le_bytes()]`. `first_ticket_id` (= `pool.total_tickets` at instruction-entry) is unique per batch within a pool, so the buyer's pubkey is *not* part of the seed — the `owner` field in the struct is sufficient for at-fulfill lookup.
+- **Date:** 2026-05-07.
+
+### D-026 — Pool PDA holds the pot directly; lamports moved via `system_program::transfer` CPI
+
+- **Decision:** `buy_ticket_public` invokes `anchor_lang::system_program::transfer` with `from: buyer, to: pool` to move `quantity * ticket_price` lamports. No separate vault PDA.
+- **Why one PDA, not two:** spec describes `total_pot` as a field on `PublicPool` and "pot accumulates" without mentioning a separate vault. Splitting data + lamports into two PDAs would double rent overhead and add account-loading complexity at fulfill. A single PDA is simpler and Anchor supports it.
+- **Why `system_program::transfer` works to a non-system-owned PDA:** `SystemInstruction::Transfer` requires the *source* to be a signer (system-owned wallet — that's the buyer's keypair). The destination's owner doesn't matter; any account can receive lamports. Confirmed by the green `buy_ticket_public_moves_lamports_from_buyer_to_pool` test.
+- **Withdrawal at fulfill (step 4):** the program will pull lamports out of the pool PDA directly via `**pool.lamports.borrow_mut() -= ...; **dest.lamports.borrow_mut() += ...` (legal because the pool is owned by the raffle program). System CPI is *only* needed for system-owned sources.
+- **Date:** 2026-05-07.
+
+### D-027 — `buy_ticket_public` only validates `state == Open` and `now < close_time`; does *not* check `ProtocolConfig` or pool_type
+
+- **Decision:** The handler checks: `quantity > 0`, `pool.state == Open`, `now < close_time`. It does *not* take `ProtocolConfig` as input, nor re-validate `pool_type`.
+- **Why no ProtocolConfig:** ticket price is on `PublicPool` (locked at init). Treasury and fee bps aren't read during purchase. Adding ProtocolConfig as an input account would force every buy to pay an extra account-load CU for no functional gain.
+- **Why no pool_type re-check:** the seed `seeds = [PUBLIC_POOL_SEED, &[pool_type], &round.to_le_bytes()]` makes the PDA derivation itself the validator. Anchor verifies the derived PDA matches the passed-in `pool` account; if `pool_type` doesn't match the on-chain pool's bytes, the PDA mismatches and the constraint fails before the handler runs.
+- **Why `state == Open` matters even though `close_time` covers the time check:** between draw close and reopen, the pool transitions to `AwaitingVrf` then `Resolved`. During that window `now` may still be < a stale `close_time` value if `reopen_public_pool` hasn't run yet — the state check catches this. (Not strictly reachable in step 3 since draws don't exist yet, but the check is cheap and forward-compatible.)
+- **Date:** 2026-05-07.
+
+### D-028 — `checked_*` arithmetic on every numeric write; new `Overflow` error
+
+- **Decision:** All arithmetic on `total_tickets`, `total_pot`, `total_cost`, `last_ticket_id` uses `checked_add` / `checked_mul` / `checked_sub` and propagates `ErrorCode::Overflow` on saturation.
+- **Why:** spec § Security line 232 — "Use `checked_*` arithmetic everywhere. No silent overflow." `total_tickets` is u64; with a 0.01 SOL ticket price, multiplication overflow in `total_cost` requires absurd quantities, but the rule is rule. `last_ticket_id = first_ticket_id + quantity - 1` is the realistic overflow path if a user passes `quantity = u64::MAX`.
+- **Date:** 2026-05-07.
+
+### D-029 — Concurrent-buy contention resolved by Solana's account-lock semantics; client retries on failure
+
+- **Decision:** The PDA seed `&pool.total_tickets.to_le_bytes()` for `ticket_batch` is computed at instruction-entry from the pool's current state. Two simultaneous buyers will both read the same value, both attempt to create the same `TicketBatch` PDA, and Solana's runtime serializes them — one tx wins, the other fails with "account already exists". The losing client refreshes `pool.total_tickets` and retries.
+- **Why this is acceptable:** Solana runtime guarantees serialization through account locks (`pool` is `mut`, so only one tx can hold it at a time per slot). The "one wins" pattern is the standard parimutuel concurrency model.
+- **Tested implicitly by:** `buy_ticket_public_interleaved_buyers_get_sequential_per_batch_contiguous_ids` — three sequential calls (alice→bob→alice) all hit different `total_tickets` values, derive different PDAs, and all succeed. No flake.
+- **Date:** 2026-05-07.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:

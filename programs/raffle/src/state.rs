@@ -69,3 +69,24 @@ pub enum PoolState {
     AwaitingVrf,
     Resolved,
 }
+
+/// Records a contiguous range of ticket IDs minted in a *single* call to
+/// `buy_ticket_public` (or `buy_ticket_private`). One `TicketBatch` PDA per
+/// purchase — see DESIGN_DECISIONS.md D-025 for why "one per (buyer, pool)"
+/// from the spec was reinterpreted as "one per purchase."
+///
+/// PDA seeds: `[BATCH_SEED, pool.key().as_ref(), &first_ticket_id.to_le_bytes()]`.
+/// Pool + first_ticket_id together is unique per batch within a pool.
+///
+/// At fulfill time, the program iterates pool's batches looking for the one
+/// satisfying `first_ticket_id <= winning_ticket_id <= last_ticket_id`.
+#[account]
+#[derive(InitSpace)]
+pub struct TicketBatch {
+    pub pool: Pubkey,
+    pub owner: Pubkey,
+    pub first_ticket_id: u64,
+    /// Inclusive upper bound. `quantity = last_ticket_id - first_ticket_id + 1`.
+    pub last_ticket_id: u64,
+    pub bump: u8,
+}

@@ -17,9 +17,12 @@ use anchor_lang::prelude::*;
 // The `__client_accounts_*` helper modules are pub(crate)-only — we bring
 // them into scope with a private `use` so the macro can find them at
 // `crate::__client_accounts_*` without re-exporting them externally.
+pub use instructions::buy_ticket_public::BuyTicketPublic;
 pub use instructions::initialize_protocol::InitializeProtocol;
 pub use instructions::initialize_public_pool::InitializePublicPool;
 
+#[allow(unused_imports)]
+use instructions::buy_ticket_public::__client_accounts_buy_ticket_public;
 #[allow(unused_imports)]
 use instructions::initialize_protocol::__client_accounts_initialize_protocol;
 #[allow(unused_imports)]
@@ -53,5 +56,18 @@ pub mod raffle {
         first_close_time: i64,
     ) -> Result<()> {
         super::instructions::initialize_public_pool::handler(ctx, pool_type, first_close_time)
+    }
+
+    /// Buys `quantity` tickets in the given public pool round. Mints a fresh
+    /// `TicketBatch` PDA holding the contiguous ID range, increments the
+    /// pool's running totals, and transfers `quantity * ticket_price` lamports
+    /// from buyer to pool. Permissionless aside from buyer being the signer.
+    pub fn buy_ticket_public(
+        ctx: Context<BuyTicketPublic>,
+        pool_type: u8,
+        round: u64,
+        quantity: u64,
+    ) -> Result<()> {
+        super::instructions::buy_ticket_public::handler(ctx, pool_type, round, quantity)
     }
 }

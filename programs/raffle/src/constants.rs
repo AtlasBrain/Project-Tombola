@@ -33,3 +33,4 @@ pub const DURATION_MONTHLY: i64 = 28 * SECONDS_PER_DAY;
 pub const CONFIG_SEED: &[u8] = b"config";
 pub const COUNTER_SEED: &[u8] = b"counter";
 pub const PUBLIC_POOL_SEED: &[u8] = b"public_pool";
+pub const BATCH_SEED: &[u8] = b"batch";

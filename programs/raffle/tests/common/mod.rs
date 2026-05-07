@@ -18,11 +18,15 @@
 
 use anchor_lang::solana_program::bpf_loader_upgradeable;
 use anchor_lang::solana_program::clock::Clock;
+use anchor_lang::{InstructionData, ToAccountMetas};
 use litesvm::LiteSVM;
 use solana_account::Account;
+use solana_instruction::Instruction;
 use solana_keypair::Keypair;
+use solana_message::{Message, VersionedMessage};
 use solana_pubkey::Pubkey;
 use solana_signer::Signer;
+use solana_transaction::versioned::VersionedTransaction;
 
 /// Default unix_timestamp the helpers seed into the Clock sysvar:
 /// 2026-01-01T00:00:00Z. Picked because:
@@ -97,4 +101,78 @@ pub fn svm_with_funded_deployer() -> (LiteSVM, Keypair) {
     let mut svm = svm_with_upgrade_authority(deployer.pubkey());
     svm.airdrop(&deployer.pubkey(), 10_000_000_000).unwrap();
     (svm, deployer)
+}
+
+// ---------- PDA derivation helpers ----------
+
+pub fn config_pda() -> Pubkey {
+    Pubkey::find_program_address(&[b"config"], &PROGRAM_ID).0
+}
+
+pub fn counter_pda(pool_type: u8) -> Pubkey {
+    Pubkey::find_program_address(&[b"counter", &[pool_type]], &PROGRAM_ID).0
+}
+
+pub fn pool_pda(pool_type: u8, round: u64) -> Pubkey {
+    Pubkey::find_program_address(
+        &[b"public_pool", &[pool_type], &round.to_le_bytes()],
+        &PROGRAM_ID,
+    )
+    .0
+}
+
+pub fn batch_pda(pool: &Pubkey, first_ticket_id: u64) -> Pubkey {
+    Pubkey::find_program_address(
+        &[b"batch", pool.as_ref(), &first_ticket_id.to_le_bytes()],
+        &PROGRAM_ID,
+    )
+    .0
+}
+
+// ---------- Higher-level setup ----------
+
+const SYSTEM_PROGRAM_ID: Pubkey = solana_pubkey::pubkey!("11111111111111111111111111111111");
+
+/// Initializes a Weekly public pool with `close_time = TEST_CLOCK_UNIX +
+/// DURATION_WEEKLY` and returns (svm, payer, pool_pda). Skips
+/// `initialize_protocol` because step 2 D-024 established that pool init has
+/// no dependency on it.
+pub fn svm_with_weekly_pool_open() -> (LiteSVM, Keypair, Pubkey) {
+    use raffle::accounts::InitializePublicPool as InitPoolAccounts;
+    use raffle::instruction::InitializePublicPool as InitPoolArgs;
+
+    let (mut svm, payer) = svm_with_funded_deployer();
+
+    // Weekly = pool_type 0; round = 1.
+    let pool_type: u8 = 0;
+    let close_time = TEST_CLOCK_UNIX + 7 * 86_400;
+
+    let accounts = InitPoolAccounts {
+        counter: counter_pda(pool_type),
+        pool: pool_pda(pool_type, 1),
+        payer: payer.pubkey(),
+        system_program: SYSTEM_PROGRAM_ID,
+    };
+    let ix = Instruction {
+        program_id: PROGRAM_ID,
+        accounts: accounts.to_account_metas(None),
+        data: InitPoolArgs {
+            pool_type,
+            first_close_time: close_time,
+        }
+        .data(),
+    };
+    let msg = Message::new_with_blockhash(&[ix], Some(&payer.pubkey()), &svm.latest_blockhash());
+    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&payer]).unwrap();
+    svm.send_transaction(tx).expect("init weekly pool");
+
+    let pool = pool_pda(pool_type, 1);
+    (svm, payer, pool)
+}
+
+/// Airdrop helper that returns a freshly-keyed funded Keypair.
+pub fn fresh_funded_buyer(svm: &mut LiteSVM, lamports: u64) -> Keypair {
+    let kp = Keypair::new();
+    svm.airdrop(&kp.pubkey(), lamports).unwrap();
+    kp
 }
