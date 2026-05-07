@@ -1,0 +1,28 @@
+# Anchor + Cargo build artifacts
+.anchor
+target/*
+# Keep the program keypair so the team shares a single devnet program ID.
+# (Rotate to a multisig-controlled keypair before mainnet — see DESIGN_DECISIONS.md D-009.)
+!target/deploy
+target/deploy/*
+!target/deploy/raffle-keypair.json
+
+# Cargo + Rust scratch
+**/*.rs.bk
+
+# Node tooling
+node_modules
+.yarn
+
+# Local validator + test runners
+test-ledger
+.surfpool
+
+# Logs & noise
+*.log
+.DS_Store
+
+# Editor / agent session state
+.claude/
+.vscode/
+.idea/
