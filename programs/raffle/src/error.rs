@@ -57,4 +57,8 @@ pub enum ErrorCode {
     InvalidMerkleProof, // 6020
     #[msg("Instruction does not match the pool's access mode")]
     WrongAccessMode, // 6021
+
+    // ----- step 10 -----
+    #[msg("close_empty_private_pool requires total_tickets == 0")]
+    NonEmptyPool, // 6022
 }

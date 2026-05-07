@@ -484,6 +484,32 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 - **Tested by:** `redeem_whitelist_replay_same_code_fails` — a second buyer tries the same code and the tx fails. (One of the few tests that passes during the RED phase too — Anchor's init-constraint runs whether the handler is a stub or implemented.)
 - **Date:** 2026-05-08.
 
+---
+
+## Step 10 — Private pool buy + draw + close
+
+### D-055 — Public/private handlers are duplicated, not abstracted via traits
+
+- **Decision:** `commit_draw_private` and `commit_draw_public` have separate ~70-line handlers with near-identical bodies. Same for `settle_draw_*`. We did NOT extract a generic `Pool: PoolTrait` abstraction.
+- **Why:** the only differences between public and private state machines are (a) the typed account (`PublicPool` vs `PrivatePool`), (b) settle's payout split (2-way vs 3-way), (c) public has reopen + retry. A trait that abstracts over `PublicPool` and `PrivatePool` would need to expose `total_pot`, `total_tickets`, `state`, `vrf_paid`, `commit_slot`, `vrf_request`, `close_time` — at which point the trait IS the duplicate, just spread across more files. Two concrete types with two parallel handlers is more readable.
+- **What we'd lose to a trait abstraction:** any genuine simplification. The duplicated lines are exactly the lines we'd need to define + dispatch through.
+- **Cost we're knowingly paying:** ~70 LoC of near-duplicate code for `commit_*` and another ~80 for `settle_*`. Worth it.
+- **Date:** 2026-05-08.
+
+### D-056 — Three-way payout: `creator_fee + protocol_fee ≤ pot` is structurally guaranteed by D-049
+
+- **Decision:** `settle_draw_private` computes `winner_share = pot - protocol_fee - creator_fee` with `checked_sub`. The subtractions can never underflow because `creator_fee_bps + protocol_fee_bps = 500 + 50 = 550` ≤ 10_000 (BPS_DENOMINATOR), so the two fees combined never exceed 5.5% of the pot.
+- **Why this matters:** the `checked_sub` propagates `Overflow` if creator_fee_bps were ever raised above ~9500. D-049 hard-caps creator_fee_bps at 500 in `create_private_pool`, so we never reach that path. The check is defense-in-depth.
+- **Tested by:** `settle_draw_private_three_way_split_winner_treasury_creator` (creator_fee_bps=200, all three pubkeys gain exactly the expected amounts) and `settle_draw_private_with_zero_creator_fee_pays_only_winner_and_treasury` (degenerate creator_fee_bps=0).
+- **Date:** 2026-05-08.
+
+### D-057 — `close_empty_private_pool`'s handler body is empty; Anchor's `close = creator` does the work
+
+- **Decision:** The handler is `Ok(())` — no field writes, no lamport movement. The `#[account(close = creator, has_one = creator, constraint = pool.total_tickets == 0 ...)]` declaration on the pool account expresses the entire instruction.
+- **Why empty:** `close = creator` is an Anchor declarative constraint that (a) zeros the account's data, (b) drains the lamports to `creator`, (c) marks the account uninitialized. `has_one = creator` enforces signer == pool.creator. `constraint = total_tickets == 0` is the empty-only guard. Anchor injects all three checks before the handler runs; if any fails, the handler never executes.
+- **TDD note:** all three close tests passed in the RED phase too, because the constraint logic is in the macro, not the handler. The tests still validate the behavior (rent refund, non-creator rejection, non-zero rejection) — just the test runner sees no "RED" because there's no handler logic to be missing.
+- **Date:** 2026-05-08.
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:

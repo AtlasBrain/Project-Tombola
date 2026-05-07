@@ -19,7 +19,10 @@ use anchor_lang::prelude::*;
 // The `__client_accounts_*` helper modules are pub(crate)-only — we bring
 // them into scope with a private `use` so the macro can find them at
 // `crate::__client_accounts_*` without re-exporting them externally.
+pub use instructions::buy_ticket_private::BuyTicketPrivate;
 pub use instructions::buy_ticket_public::BuyTicketPublic;
+pub use instructions::close_empty_private_pool::CloseEmptyPrivatePool;
+pub use instructions::commit_draw_private::CommitDrawPrivate;
 pub use instructions::commit_draw_public::CommitDrawPublic;
 pub use instructions::create_private_pool::CreatePrivatePool;
 pub use instructions::initialize_protocol::InitializeProtocol;
@@ -27,10 +30,17 @@ pub use instructions::initialize_public_pool::InitializePublicPool;
 pub use instructions::redeem_invite_code::{RedeemInviteCodeOneTicket, RedeemInviteCodeWhitelist};
 pub use instructions::reopen_public_pool::ReopenPublicPool;
 pub use instructions::retry_draw_public::RetryDrawPublic;
+pub use instructions::settle_draw_private::SettleDrawPrivate;
 pub use instructions::settle_draw_public::SettleDrawPublic;
 
 #[allow(unused_imports)]
+use instructions::buy_ticket_private::__client_accounts_buy_ticket_private;
+#[allow(unused_imports)]
 use instructions::buy_ticket_public::__client_accounts_buy_ticket_public;
+#[allow(unused_imports)]
+use instructions::close_empty_private_pool::__client_accounts_close_empty_private_pool;
+#[allow(unused_imports)]
+use instructions::commit_draw_private::__client_accounts_commit_draw_private;
 #[allow(unused_imports)]
 use instructions::commit_draw_public::__client_accounts_commit_draw_public;
 #[allow(unused_imports)]
@@ -47,6 +57,8 @@ use instructions::redeem_invite_code::{
 use instructions::reopen_public_pool::__client_accounts_reopen_public_pool;
 #[allow(unused_imports)]
 use instructions::retry_draw_public::__client_accounts_retry_draw_public;
+#[allow(unused_imports)]
+use instructions::settle_draw_private::__client_accounts_settle_draw_private;
 #[allow(unused_imports)]
 use instructions::settle_draw_public::__client_accounts_settle_draw_public;
 
@@ -180,5 +192,33 @@ pub mod raffle {
         proof: Vec<[u8; 32]>,
     ) -> Result<()> {
         super::instructions::redeem_invite_code::handler_one_ticket(ctx, code, proof)
+    }
+
+    /// Buys `quantity` tickets in a `WhitelistMode` private pool. Requires
+    /// the buyer to have a `Whitelisted` PDA from a prior
+    /// `redeem_invite_code_whitelist` call. Same per-purchase TicketBatch
+    /// model as the public flow (D-025).
+    pub fn buy_ticket_private(ctx: Context<BuyTicketPrivate>, quantity: u64) -> Result<()> {
+        super::instructions::buy_ticket_private::handler(ctx, quantity)
+    }
+
+    /// Commits a private-pool round to a Switchboard randomness draw. Same
+    /// commit/reveal mechanics as `commit_draw_public`. Permissionless.
+    pub fn commit_draw_private(ctx: Context<CommitDrawPrivate>) -> Result<()> {
+        super::instructions::commit_draw_private::handler(ctx)
+    }
+
+    /// Reveals + pays out a private-pool draw with the three-way split:
+    /// winner share = pot − protocol_fee − creator_fee, treasury share =
+    /// protocol_fee − vrf_paid, creator share = pot * creator_fee_bps /
+    /// 10000. Permissionless.
+    pub fn settle_draw_private(ctx: Context<SettleDrawPrivate>) -> Result<()> {
+        super::instructions::settle_draw_private::handler(ctx)
+    }
+
+    /// Creator-only. Closes a zero-ticket private pool PDA and refunds the
+    /// rent to the creator (spec line 105).
+    pub fn close_empty_private_pool(ctx: Context<CloseEmptyPrivatePool>) -> Result<()> {
+        super::instructions::close_empty_private_pool::handler(ctx)
     }
 }
