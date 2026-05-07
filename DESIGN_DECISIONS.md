@@ -251,16 +251,59 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+## Step 4 — VRF integration (decisions logged before implementation)
+
+### D-030 — VRF cost shortfall: caller of `commit_draw` eats the difference, no refund
+
+- **Decision:** `commit_draw_public` deducts `min(pool.fee_accumulated, vrf_cost)` from the pool to pay Switchboard. If `vrf_cost > pool.fee_accumulated`, the caller pays the remainder from their own wallet, with no refund mechanism.
+- **Spec said:** Two conflicting things — line 42 "always draw, even if pot is tiny", line 98 "paying the SOL cost from the protocol fee accumulated in the pool". At ~0.002 SOL/VRF (Switchboard's last public number), break-even is a 0.4 SOL pot (40 tickets). Below that, fee can't cover the cost.
+- **Why this resolution:** keeps the protocol fully trustless (no treasury-prefunded subsidy PDA, no extra config knobs, no rollover mechanic). Permissionless callers will rationally only fire when `vrf_cost ≤ fee_accumulated`, which produces a *de-facto* pot floor without writing one. For small pots that genuinely need to draw, anyone (the creator, the pool's biggest buyer, or an altruist) can pay the few-hundred-thousand-lamport shortfall.
+- **What this rejects:** treasury-funded subsidy PDA (operational complexity, requires upfront capital); skipping VRF below a fee floor (deviates from spec line 42); eating shortfall from winner's share (deviates from spec line 70 where winner share = 99.5%).
+- **UX implication:** clients should display "estimated VRF cost: X SOL; pool fee covers Y SOL; you'd contribute Z SOL out-of-pocket" before signing.
+- **Date:** 2026-05-08.
+
+### D-031 — Instruction names: `commit_draw_*` / `settle_draw_*`, not the spec's `request_draw_*` / `fulfill_draw_*`
+
+- **Decision:** Rename to match Switchboard On-Demand's commit/reveal terminology. Add an alias note in the README and IDL comments so anyone searching for the spec's wording can find it.
+- **Spec said:** lines 200–207 use `request_draw_public` and `fulfill_draw_public`. That naming is from Switchboard V2 (the older request/async-callback model). Switchboard On-Demand is **commit-reveal** — the second instruction is user-initiated, not an oracle callback.
+- **Why deviate:** instruction names should match the actual mechanics. `fulfill_draw_public` reads as "the oracle calls this" but actually anyone can call it after `commit_slot + 1`. `settle_draw_public` correctly conveys "anyone can finalize after the random value is ready."
+- **Mapping:** `request_draw_public` → `commit_draw_public`; `fulfill_draw_public` → `settle_draw_public`; `retry_draw` (spec line 107) → `retry_draw_public` (kept as-is since the model is the same).
+- **Date:** 2026-05-08.
+
+### D-032 — Test strategy: LiteSVM mock for unit, Surfpool/devnet for one E2E smoke test in step 11
+
+- **Decision:** Build a `tests/common/switchboard_mock.rs` helper that fabricates `RandomnessAccountData` accounts via `LiteSVM::set_account` with a chosen `value` field. Step 4 unit tests use this exclusively. Step 11 deploy script runs one real-Switchboard smoke test against devnet to confirm wiring.
+- **Why hybrid:** unit tests need to be fast and deterministic — sub-second per-test. Mocking `RandomnessAccountData` is the same kind of byte-layout work we already did for ProgramData (D-021), low-risk. Real Switchboard is only validated at the seam where account layouts actually flow through the real program — a single E2E test catches drift.
+- **Mock-drift risk:** if Switchboard ships a new `RandomnessAccountData` layout, our mock could pass while real calls fail. Mitigated by: (a) pinning `switchboard-on-demand = "0.10.0"` in Cargo.toml so layout changes require a deliberate bump; (b) the step 11 devnet smoke test.
+- **Spec deviation:** spec line 17 says "integration tests against local validator with mocked VRF". Compatible — LiteSVM is an in-process local validator, and "mocked VRF" is what we're doing.
+- **Date:** 2026-05-08.
+
+### D-033 — Retry timeout: 1 hour past `close_time` (3600 seconds)
+
+- **Decision:** `retry_draw_public` is callable when `now ≥ pool.close_time + 3600` AND `state == AwaitingVrf`. Constant: `RETRY_TIMEOUT_SECS: i64 = 3600`.
+- **Spec said:** line 107 — "After a generous timeout (e.g. 1 hour past close + VRF SLA), allow a permissionless `retry_draw` instruction." `e.g.` is non-binding; we pin the number.
+- **Why 1h:** Switchboard On-Demand SLA is typically <30s (commit slot + 1 = ~400ms, plus a few seconds for crossbar). 1 hour is 100×+ comfort margin — long enough that legitimate slow oracles aren't penalized, short enough that funds aren't sitting overnight in a stuck pool.
+- **Rejected:** 10 min (too tight, penalizes brief Switchboard incidents); 24h (way too long for weekly-cadence pools, would cascade-delay reopens).
+- **Date:** 2026-05-08.
+
+### D-034 — `switchboard-on-demand = "0.10.0"` with `anchor` feature
+
+- **Decision:** Pin `switchboard-on-demand = { version = "0.10.0", features = ["anchor"] }` in `programs/raffle/Cargo.toml`. The `anchor` feature gates the `RandomnessAccountData::parse(...)` integration that lets us deserialize Switchboard's account from inside an Anchor handler.
+- **Anchor compatibility:** Switchboard's tutorial uses `anchor-lang = "0.31.1"`. We're on `1.0.2`. The `switchboard-on-demand` 0.10 crate's `anchor` feature is `anchor-lang`-version-flexible; if a build error surfaces we'll patch via `[patch.crates-io]` in the workspace Cargo.toml. Track in DESIGN_DECISIONS if needed.
+- **Date:** 2026-05-08.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:
 
-| Item | Spec ref | Decided in step |
+| Item | Spec ref | Status |
 |---|---|---|
 | Hash function for Merkle (keccak256 vs sha256) | line 300 | Step 7 |
 | Min/max bounds for private pool duration | line 301 | Step 8 |
-| VRF cost estimate per draw (does 0.5% fee cover it?) | line 302 | Step 4 |
-| `request_draw_*` permissionless vs rate-limited | line 303 | Step 4 |
+| VRF cost estimate per draw (does 0.5% fee cover it?) | line 302 | **Resolved D-030** (caller absorbs shortfall) |
+| `request_draw_*` permissionless vs rate-limited | line 303 | **Resolved D-031** (state machine serializes; no extra rate limit) |
 | Ticket-batch lookup mechanism beyond 10k batches | line 304 | Step 6 |
 
 ---
