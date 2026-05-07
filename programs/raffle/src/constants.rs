@@ -28,11 +28,16 @@ pub const DURATION_BIWEEKLY: i64 = 14 * SECONDS_PER_DAY;
 pub const DURATION_TRIWEEKLY: i64 = 21 * SECONDS_PER_DAY;
 pub const DURATION_MONTHLY: i64 = 28 * SECONDS_PER_DAY;
 
+// Private pool duration bounds (D-049). 1 hour ≤ duration ≤ 90 days.
+pub const MIN_PRIVATE_DURATION_SECS: i64 = 3_600;
+pub const MAX_PRIVATE_DURATION_SECS: i64 = 90 * SECONDS_PER_DAY;
+
 // PDA seed prefixes. Each seed is referenced by exactly one account type so
 // renaming here is the canonical way to bump the PDA layout.
 pub const CONFIG_SEED: &[u8] = b"config";
 pub const COUNTER_SEED: &[u8] = b"counter";
 pub const PUBLIC_POOL_SEED: &[u8] = b"public_pool";
+pub const PRIVATE_POOL_SEED: &[u8] = b"private_pool";
 pub const BATCH_SEED: &[u8] = b"batch";
 
 // VRF constants (D-030, D-033).

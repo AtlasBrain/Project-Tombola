@@ -425,6 +425,37 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 - **Caveat:** rustc may optimize this to short-circuit logic. We compile with `[profile.release] overflow-checks = true; lto = "fat"; codegen-units = 1` (Anchor scaffold default) which is aggressive. To be safe, the implementation uses bitwise-OR of XOR diffs (no boolean `&&`) so there's no logical short-circuit the optimizer could insert. If the protocol ever ships a higher-stakes constant-time path, reach for `subtle::ConstantTimeEq` which uses `black_box` to defeat the optimizer.
 - **Date:** 2026-05-08.
 
+---
+
+## Step 8 — `create_private_pool`
+
+### D-049 — Private pool duration bounds: 1 hour ≤ duration ≤ 90 days (resolves spec line 301)
+
+- **Decision:** `MIN_PRIVATE_DURATION_SECS = 3_600` (1 hour) and `MAX_PRIVATE_DURATION_SECS = 7_776_000` (90 days). Constants live in `constants.rs`; `create_private_pool` validates the user-supplied duration against both ends with `DurationTooShort` (6016) and `DurationTooLong` (6017) errors.
+- **Spec said:** "Duration (in seconds; sensible bounds e.g. min 1 hour, max 90 days — enforce in program)" (line 53). Spec gave the bounds as examples; we lock them as hard caps.
+- **Why 1 hour minimum:** a sub-hour pool is operationally pathological — round closes before VRF can land, retry mechanics get triggered immediately, and the parimutuel UX makes no sense at sub-second auctions. 1h gives wiggle room for Switchboard SLA (~30s) plus a comfortable buyer window.
+- **Why 90 day maximum:** longer pools bleed accountability — creator may abandon the project, codes may leak via social engineering, treasury vesting cycles assume reasonable horizons. 90 days matches one quarter and exceeds even the slowest public-pool cadence (Monthly = 28d) by ~3×.
+- **What this rejects:**
+  - `init_if_needed` for a per-creator counter (more code, security review surface). Pool IDs are creator-supplied; the `init` constraint on `[PRIVATE_POOL_SEED, creator, pool_id]` PDA prevents collision.
+  - Variable bounds (e.g. config-driven). Spec § Security line 235 says "no authority/admin keys with pool-mutation power" — making bounds settable would require an admin path.
+- **Date:** 2026-05-08.
+
+### D-050 — Pool IDs are creator-supplied, not auto-incremented from a counter
+
+- **Decision:** `create_private_pool(pool_id, ...)` takes `pool_id: u64` as an instruction argument. PDA seeds: `[PRIVATE_POOL_SEED, creator.key().as_ref(), &pool_id.to_le_bytes()]`. Anchor's `init` constraint catches collisions.
+- **Spec said:** "Each creator's first private pool is `pool_id = 0`, then `1`, `2`, etc." (line 62). We treat that as the recommended client-side convention, not an on-chain enforcement.
+- **Why no on-chain counter:** the alternative — a `PrivatePoolCounter` PDA per creator — would either need `init_if_needed` (extra Anchor feature, security gotcha) or a separate one-time `initialize_private_pool_counter` instruction (worse UX). The off-chain client can scan existing PDAs to find the next ID; the rent cost of an extra counter PDA per creator isn't worth saving one client-side query.
+- **Trade-off:** an attacker creator could grief their *own* PDA address space by creating pool with a high ID (e.g. `u64::MAX`), making indexers walk a giant id range. Acceptable: the attacker pays the rent and only griefs themselves.
+- **Date:** 2026-05-08.
+
+### D-051 — `MAX_CREATOR_FEE_BPS = 500` reused from `ProtocolConfig` for compile-time validation
+
+- **Decision:** `create_private_pool` validates `creator_fee_bps <= MAX_CREATOR_FEE_BPS` against the existing constant (introduced in step 2). It does *not* read `ProtocolConfig.max_creator_fee_bps` from chain.
+- **Spec said:** Both the constant and the config field exist; spec line 191 stores `max_creator_fee_bps` on `ProtocolConfig`.
+- **Why constant, not config:** validating against the on-chain config requires passing `ProtocolConfig` as an account, costing CU and adding a dependency on protocol init having run. Since we have no admin path to *change* `max_creator_fee_bps` (D-049), the on-chain value is permanently equal to the compile-time constant. Reading from config would be performative.
+- **If a future upgrade needs to *lower* the cap:** ship a redeploy that lowers `MAX_CREATOR_FEE_BPS`. Existing pools keep their fees (they're locked in at creation); new pools get the lower cap. Clean.
+- **Date:** 2026-05-08.
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:
@@ -432,7 +463,7 @@ These will be answered in the step where they apply, not silently:
 | Item | Spec ref | Status |
 |---|---|---|
 | Hash function for Merkle (keccak256 vs sha256) | line 300 | **Resolved D-046** (keccak256 + OZ scheme D-047) |
-| Min/max bounds for private pool duration | line 301 | Step 8 |
+| Min/max bounds for private pool duration | line 301 | **Resolved D-049** (1h–90d) |
 | VRF cost estimate per draw (does 0.5% fee cover it?) | line 302 | **Resolved D-030** (caller absorbs shortfall) |
 | `request_draw_*` permissionless vs rate-limited | line 303 | **Resolved D-031** (state machine serializes; no extra rate limit) |
 | Ticket-batch lookup mechanism beyond 10k batches | line 304 | Step 12 audit-prep (out-of-scope for v1 unit tests) |

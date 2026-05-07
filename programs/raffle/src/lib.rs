@@ -21,6 +21,7 @@ use anchor_lang::prelude::*;
 // `crate::__client_accounts_*` without re-exporting them externally.
 pub use instructions::buy_ticket_public::BuyTicketPublic;
 pub use instructions::commit_draw_public::CommitDrawPublic;
+pub use instructions::create_private_pool::CreatePrivatePool;
 pub use instructions::initialize_protocol::InitializeProtocol;
 pub use instructions::initialize_public_pool::InitializePublicPool;
 pub use instructions::reopen_public_pool::ReopenPublicPool;
@@ -31,6 +32,8 @@ pub use instructions::settle_draw_public::SettleDrawPublic;
 use instructions::buy_ticket_public::__client_accounts_buy_ticket_public;
 #[allow(unused_imports)]
 use instructions::commit_draw_public::__client_accounts_commit_draw_public;
+#[allow(unused_imports)]
+use instructions::create_private_pool::__client_accounts_create_private_pool;
 #[allow(unused_imports)]
 use instructions::initialize_protocol::__client_accounts_initialize_protocol;
 #[allow(unused_imports)]
@@ -126,5 +129,28 @@ pub mod raffle {
     /// Increments the per-pool-type round counter. Permissionless.
     pub fn reopen_public_pool(ctx: Context<ReopenPublicPool>, pool_type: u8) -> Result<()> {
         super::instructions::reopen_public_pool::handler(ctx, pool_type)
+    }
+
+    /// Permissionless creation of a private (invite-coded) pool. Single-round
+    /// only — does not auto-reopen. Validates duration ∈ [1h, 90d] and
+    /// creator_fee_bps ≤ 500.
+    pub fn create_private_pool(
+        ctx: Context<CreatePrivatePool>,
+        pool_id: u64,
+        ticket_price: u64,
+        duration: i64,
+        creator_fee_bps: u16,
+        access_mode: crate::state::AccessMode,
+        merkle_root: [u8; 32],
+    ) -> Result<()> {
+        super::instructions::create_private_pool::handler(
+            ctx,
+            pool_id,
+            ticket_price,
+            duration,
+            creator_fee_bps,
+            access_mode,
+            merkle_root,
+        )
     }
 }

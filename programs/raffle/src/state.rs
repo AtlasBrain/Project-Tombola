@@ -84,6 +84,45 @@ pub enum PoolState {
     Resolved,
 }
 
+/// Two access modes for private pools (spec lines 54, 87–89):
+///   - `WhitelistMode`: redeeming a code marks the buyer's wallet as
+///     whitelisted; they can then buy unlimited tickets in this pool.
+///   - `OneCodePerTicket`: each code redemption mints exactly one ticket; the
+///     code is burned. The buyer never has a separate "whitelisted" PDA.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub enum AccessMode {
+    WhitelistMode,
+    OneCodePerTicket,
+}
+
+/// Per-private-round state. One per (creator, pool_id) tuple. Ends after
+/// one draw — does NOT auto-reopen (spec line 57).
+///
+/// PDA seeds: `[PRIVATE_POOL_SEED, creator.as_ref(), &pool_id.to_le_bytes()]`.
+#[account]
+#[derive(InitSpace)]
+pub struct PrivatePool {
+    pub creator: Pubkey,
+    pub pool_id: u64,
+    pub open_time: i64,
+    pub close_time: i64,
+    pub ticket_price: u64,
+    /// 0–500 bps. Hard-capped at `MAX_CREATOR_FEE_BPS` at create time.
+    pub creator_fee_bps: u16,
+    pub access_mode: AccessMode,
+    /// Merkle root of the keccak256-double-hashed code set (D-046, D-047).
+    pub merkle_root: [u8; 32],
+    pub total_tickets: u64,
+    pub total_pot: u64,
+    pub state: PoolState,
+    pub winning_ticket: Option<u64>,
+    pub winner: Option<Pubkey>,
+    pub vrf_request: Option<Pubkey>,
+    pub commit_slot: u64,
+    pub vrf_paid: u64,
+    pub bump: u8,
+}
+
 /// Records a contiguous range of ticket IDs minted in a *single* call to
 /// `buy_ticket_public` (or `buy_ticket_private`). One `TicketBatch` PDA per
 /// purchase — see DESIGN_DECISIONS.md D-025 for why "one per (buyer, pool)"
