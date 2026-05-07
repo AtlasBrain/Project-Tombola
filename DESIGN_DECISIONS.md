@@ -347,6 +347,32 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+## Step 5 — `reopen_public_pool`
+
+### D-041 — Pool-type → duration dispatch is a `match`, not a lookup table
+
+- **Decision:** `reopen_public_pool` uses a `match pool_type { POOL_TYPE_WEEKLY => DURATION_WEEKLY, ... }` to pick the duration. A lookup like `[DURATION_WEEKLY, DURATION_BIWEEKLY, ..][pool_type as usize]` was rejected.
+- **Why:** the match form has the invalid-pool-type fallback baked in (`_ => return Err(InvalidPoolType.into())`), is exhaustive at compile time (adding a new variant in step 8/private pools forces this code to update), and produces a clear stack trace. The array form is one fewer line but loses both safety properties.
+- **Date:** 2026-05-08.
+
+### D-042 — `.expect("round overflow")` in `new_pool` PDA seeds is intentionally a panic
+
+- **Decision:** The seed expression for `new_pool` includes `counter.current_round.checked_add(1).expect("round overflow").to_le_bytes()`. The `.expect(...)` panics rather than gracefully erroring if the counter is at `u64::MAX`.
+- **Why a panic is acceptable here:** Anchor's `seeds = [...]` constraint expression sits inside a macro-generated function that returns the *PDA address*, not a `Result`. We can't propagate a normal Anchor error from inside the seed expression. Either we panic or we don't validate — panic is the correct choice given the impossibility of the trigger:
+  - Reaching `current_round = u64::MAX` requires 2^64 successful resolved rounds.
+  - At the weekly cadence (~52 rounds/year), that's ≈ 3.5 × 10^17 years. Heat death of the universe is roughly 10^14 years.
+  - The panic surfaces clearly if a future bug increments the counter incorrectly; defense-in-depth.
+- **Reference for future modules:** the same idiom is fine for any seed using `.checked_add(1)` on a u64 round/index counter.
+- **Date:** 2026-05-08.
+
+### D-043 — Reopen tests use zero-ticket Resolved pools, not full settle, as the precondition
+
+- **Decision:** `tests/common/mod.rs::svm_with_resolved_round_one()` shortcuts to a Resolved state via the zero-ticket short-circuit in `commit_draw_public` (init pool → fast-forward → commit on empty pool → state = Resolved). Reopen tests don't need to also exercise settle.
+- **Why:** reopen's contract is "previous round in `Resolved` state; produce next round." It doesn't care *how* the previous round got resolved (winner-paid via settle vs zero-ticket short-circuit). Decoupling the test from settle means reopen's RED→GREEN cycle doesn't depend on settle's correctness, and a regression in settle won't cause spurious reopen failures.
+- **Date:** 2026-05-08.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:

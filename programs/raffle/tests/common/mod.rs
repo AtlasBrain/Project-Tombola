@@ -296,6 +296,48 @@ impl CommittedPoolSetup {
     }
 }
 
+/// Fastest path to a Resolved round-1 weekly pool: init_pool, fast-forward
+/// past close_time, commit_draw on the empty pool (zero-ticket short-circuit
+/// transitions straight to Resolved per spec line 105). Skips
+/// `initialize_protocol` because reopen doesn't need ProtocolConfig.
+///
+/// Returns (svm, payer, pool_pk) where pool_pk is the round-1 PDA, now in
+/// state Resolved with no winner.
+pub fn svm_with_resolved_round_one() -> (LiteSVM, Keypair, Pubkey) {
+    use raffle::accounts::CommitDrawPublic as CommitAccs;
+    use raffle::instruction::CommitDrawPublic as CommitArgs;
+
+    let (mut svm, payer, pool) = svm_with_weekly_pool_open();
+
+    // Fast-forward past close_time.
+    let mut clock = svm.get_sysvar::<Clock>();
+    clock.unix_timestamp = TEST_CLOCK_UNIX + 8 * 86_400;
+    svm.set_sysvar(&clock);
+
+    // Zero-ticket commit transitions Open → Resolved directly.
+    let randomness_pk = Pubkey::new_unique();
+    let accs = CommitAccs {
+        pool,
+        randomness_account: randomness_pk,
+        caller: payer.pubkey(),
+        system_program: SYSTEM_PROGRAM_ID,
+    };
+    let ix = Instruction {
+        program_id: PROGRAM_ID,
+        accounts: accs.to_account_metas(None),
+        data: CommitArgs {
+            pool_type: 0,
+            round: 1,
+        }
+        .data(),
+    };
+    let msg = Message::new_with_blockhash(&[ix], Some(&payer.pubkey()), &svm.latest_blockhash());
+    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&payer]).unwrap();
+    svm.send_transaction(tx).expect("commit on empty pool");
+
+    (svm, payer, pool)
+}
+
 /// End-to-end setup: init_protocol → init_pool → buy from N buyers →
 /// fast-forward → commit_draw. Returns a [`CommittedPoolSetup`] ready for
 /// settle/retry tests to consume.

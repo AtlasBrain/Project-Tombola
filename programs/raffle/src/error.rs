@@ -37,4 +37,8 @@ pub enum ErrorCode {
     RetryNotElapsed, // 6013
     #[msg("Treasury account does not match ProtocolConfig.treasury")]
     TreasuryMismatch, // 6014
+
+    // ----- step 5 -----
+    #[msg("Previous round must be in Resolved state before reopen")]
+    PreviousRoundNotResolved, // 6015
 }

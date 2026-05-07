@@ -22,6 +22,7 @@ pub use instructions::buy_ticket_public::BuyTicketPublic;
 pub use instructions::commit_draw_public::CommitDrawPublic;
 pub use instructions::initialize_protocol::InitializeProtocol;
 pub use instructions::initialize_public_pool::InitializePublicPool;
+pub use instructions::reopen_public_pool::ReopenPublicPool;
 pub use instructions::retry_draw_public::RetryDrawPublic;
 pub use instructions::settle_draw_public::SettleDrawPublic;
 
@@ -33,6 +34,8 @@ use instructions::commit_draw_public::__client_accounts_commit_draw_public;
 use instructions::initialize_protocol::__client_accounts_initialize_protocol;
 #[allow(unused_imports)]
 use instructions::initialize_public_pool::__client_accounts_initialize_public_pool;
+#[allow(unused_imports)]
+use instructions::reopen_public_pool::__client_accounts_reopen_public_pool;
 #[allow(unused_imports)]
 use instructions::retry_draw_public::__client_accounts_retry_draw_public;
 #[allow(unused_imports)]
@@ -115,5 +118,12 @@ pub mod raffle {
         round: u64,
     ) -> Result<()> {
         super::instructions::retry_draw_public::handler(ctx, pool_type, round)
+    }
+
+    /// After a round is `Resolved`, opens the next round (round N+1) for the
+    /// same pool type with `close_time = previous.close_time + duration`.
+    /// Increments the per-pool-type round counter. Permissionless.
+    pub fn reopen_public_pool(ctx: Context<ReopenPublicPool>, pool_type: u8) -> Result<()> {
+        super::instructions::reopen_public_pool::handler(ctx, pool_type)
     }
 }
