@@ -373,6 +373,26 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+## Step 6 — Public-pool E2E lifecycle test
+
+### D-044 — Two of three step-6 spec edge cases are already covered; only end-to-end remains
+
+- **Decision:** Spec § Build sequence step 6 lists three edge cases: zero-ticket round, VRF retry, simultaneous buyers in last block. Two are already covered by step-3/step-4 unit tests:
+  - **zero-ticket round:** `commit_draw_zero_ticket_pool_skips_vrf_and_resolves_directly` (step 4)
+  - **VRF retry:** `test_retry_draw_public.rs` × 4 tests (step 4)
+  - **simultaneous buyers in last block:** `buy_ticket_public_interleaved_buyers_get_sequential_per_batch_contiguous_ids` (step 3) — three sequential buys A→B→A produce three batches with sequential IDs, exercising the same PDA-derivation contention model that the "simultaneous" framing implies.
+- **What step 6 adds:** a single E2E test (`test_full_public_lifecycle.rs`) chaining all 7 instructions in sequence — the integration-level canary that catches regressions where individual handlers work but composition breaks.
+- **Date:** 2026-05-08.
+
+### D-045 — E2E test TDD-validated by deliberately breaking `reopen_public_pool` duration dispatch
+
+- **Decision:** Before claiming the E2E test as a meaningful regression guard, ran the validation: changed `POOL_TYPE_WEEKLY => DURATION_WEEKLY` to `POOL_TYPE_WEEKLY => DURATION_BIWEEKLY` in `reopen_public_pool::handler`, ran the E2E test, watched the round-2 close_time assertion fail (got `1768435200` instead of `1767830400`), reverted.
+- **Why this matters:** the E2E test was written *after* the implementation existed (steps 1–5 already shipped). Per TDD discipline ("Tests written after code pass immediately. Passing immediately proves nothing"), the validation step proves the assertions actually catch a misbehavior — they're not vacuous.
+- **Reusable pattern:** for any post-hoc integration test, deliberately break ONE thing the test should detect, watch it fail, restore. 30 seconds, gives real evidence.
+- **Date:** 2026-05-08.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:
