@@ -290,6 +290,59 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 - **Decision:** Pin `switchboard-on-demand = { version = "0.10.0", features = ["anchor"] }` in `programs/raffle/Cargo.toml`. The `anchor` feature gates the `RandomnessAccountData::parse(...)` integration that lets us deserialize Switchboard's account from inside an Anchor handler.
 - **Anchor compatibility:** Switchboard's tutorial uses `anchor-lang = "0.31.1"`. We're on `1.0.2`. The `switchboard-on-demand` 0.10 crate's `anchor` feature is `anchor-lang`-version-flexible; if a build error surfaces we'll patch via `[patch.crates-io]` in the workspace Cargo.toml. Track in DESIGN_DECISIONS if needed.
+- **2026-05-08 update — REVERSED.** See D-035.
+- **Date:** 2026-05-08.
+
+### D-035 — Drop `switchboard-on-demand` crate; inline raw-bytes parsing (reverses D-034)
+
+- **Decision:** `programs/raffle` does *not* depend on `switchboard-on-demand` at runtime. We hand-rolled `programs/raffle/src/vrf.rs` with hardcoded discriminator + byte offsets to read `RandomnessAccountData`'s `seed_slot`, `reveal_slot`, and `value` fields.
+- **What broke D-034:**
+  - With `features = ["anchor"]` the crate emits manual `impl AnchorDeserialize for X` blocks alongside `#[derive(BorshDeserialize)]`. In Anchor 1.0 those traits are unified, so the two impls conflict (E0119, ~27 errors during compilation).
+  - `default-features = false` strips Pubkey re-exports the crate uses internally (73 errors).
+  - `default-features = false, features = ["solana-v3", "cpi"]` compiles fine for the host target, but the SBF target then hits `getrandom 0.3.4` not supporting `target_os = "solana"`. The fix would be `--cfg getrandom_backend="custom"` rustflags + a custom backend implementation in `lib.rs` — non-trivial and a long-term maintenance hazard every time getrandom revs.
+- **Why inlining is acceptable:**
+  - Surface area is small: 8-byte discriminator + 3 field offsets (`seed_slot @ 104`, `reveal_slot @ 144`, `value @ 152`).
+  - The on-chain data layout is a public protocol (Switchboard is open-source and the layout is stable across the 0.10.x line).
+  - Drift risk is mitigated by the step 11 devnet smoke test (D-032), which runs against real Switchboard.
+- **What we'd lose by inlining:** the `Owner` check (`RandomnessAccountData::owner()` returns Switchboard's program ID). We compensate by validating that `randomness_account.key() == pool.vrf_request` at settle — the binding is set at commit time and the only way to bypass it is to compromise the commit, which is itself constrained by the state machine.
+- **Date:** 2026-05-08.
+
+### D-036 — `vrf_paid` accumulates across retries; `commit_draw` caps refund at `protocol_fee - vrf_paid`
+
+- **Decision:** `commit_draw_public` computes `refund = min(VRF_COST_LAMPORTS, protocol_fee - pool.vrf_paid)` and *adds* `refund` to `pool.vrf_paid`. `retry_draw_public` does NOT clear `vrf_paid` when transitioning AwaitingVrf → Open.
+- **Why:** without the cap, a stuck pool could be retried N times, each commit refunding a full `VRF_COST_LAMPORTS` to the caller. After enough retries, `pool.vrf_paid > protocol_fee`, and settle's `treasury_share = protocol_fee - vrf_paid` would underflow — winner would still get 99.5% but treasury would be cheated.
+- **Practical implication:** retries are self-rate-limited economically. After `floor(protocol_fee / VRF_COST_LAMPORTS)` retries, the next caller gets *no* refund and absorbs the full Switchboard cost out-of-pocket. Permissionless callers will rationally stop retrying; in extremis the deployer (or the largest ticket holder) can subsidize.
+- **Tested by:** `retry_then_recommit_caps_refund_at_remaining_protocol_fee` — verifies cumulative `vrf_paid` after 1 commit + 1 retry + 1 commit equals exactly `2 * VRF_COST_LAMPORTS`, and asserts `vrf_paid <= protocol_fee`.
+- **Date:** 2026-05-08.
+
+### D-037 — Settle uses raw-lamport adjustment, not system_program::transfer
+
+- **Decision:** Both branches of payout (`pool → winner`, `pool → treasury`) use `**account.try_borrow_mut_lamports()? = ...checked_sub/add(...)?` rather than CPI calls.
+- **Why:** the pool PDA is owned by the raffle program. Direct lamport adjustments are legal for accounts owned by the executing program. `system_program::transfer` requires the source to be system-owned (a wallet), which is the *opposite* of this case. Using the CPI here would fail with "transfer from non-system-owned account".
+- **Reverse of step 3 D-026:** `buy_ticket_public` *does* use `system_program::transfer` because the source is the buyer's wallet (system-owned). The asymmetry is correct: CPI for outbound from wallets, raw adjustment for outbound from PDAs.
+- **Date:** 2026-05-08.
+
+### D-038 — Random-value→winner derivation: `u64::from_le_bytes(value[0..8]) % total_tickets`
+
+- **Decision:** Take the first 8 bytes of Switchboard's 32-byte `value` field as a little-endian u64, modulo `total_tickets`.
+- **Why first 8 bytes:** simplest, deterministic, no hash CU. Spec line 99 says "winning_ticket_id = random_u64 % total_tickets_sold" — already implies a u64 derivation from random bytes.
+- **Why LE:** matches the rest of the protocol's u64 encoding (see D-018). Solana's runtime is consistently little-endian.
+- **Modulo bias:** for `total_tickets ≪ 2^64` (any realistic value), modulo bias is negligible (< 1 part in 2^56).
+- **Tested by:** `settle_draw_happy_path_pays_winner_995_and_treasury_05_minus_vrf` uses `value[0..8] = 0u64.to_le_bytes()` → `winner_id = 0` → first buyer's batch wins, deterministically.
+- **Date:** 2026-05-08.
+
+### D-039 — `setup_committed_pool(buyer_quantities)` test helper centralizes the multi-step flow
+
+- **Decision:** `tests/common/mod.rs::setup_committed_pool(&[u64])` runs `init_protocol → init_pool → buy(N) → fast-forward → commit_draw` and returns `CommittedPoolSetup { svm, pool, treasury, randomness_pk, buyers, commit_slot }`. Used by both settle and retry tests.
+- **Why:** without this helper, every settle/retry test would carry ~80 lines of setup boilerplate before the actual behavior under test. Concentrating the setup keeps tests focused on the assertion the test name promises.
+- **Drift trap:** if step-5+ tests need a different pool config (e.g. monthly cadence, or a partial-fee scenario), this helper takes the cumulative complexity. We may refactor to `SetupBuilder` if more knobs are needed.
+- **Date:** 2026-05-08.
+
+### D-040 — Tests share a `caller` keypair → tx-hash collision; mitigated by fresh keypair per call
+
+- **Decision:** Multi-tx tests in `test_retry_draw_public.rs` use `let caller_a` and `let caller_b` (separate keypairs) for sequential calls instead of reusing one keypair.
+- **Why:** Solana transactions are deduplicated by signature; same keypair + same blockhash + same instruction → same signature → second tx is rejected as duplicate, masking the actual error code our test wants to assert. LiteSVM doesn't auto-advance blockhash between calls in the same test.
+- **Alternative considered:** `svm.expire_blockhash()` between calls. Less explicit, easier to forget. Fresh-keypair-per-call is more obvious to future readers.
 - **Date:** 2026-05-08.
 
 ---

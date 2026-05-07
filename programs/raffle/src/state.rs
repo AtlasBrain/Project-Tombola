@@ -59,7 +59,21 @@ pub struct PublicPool {
     pub state: PoolState,
     pub winning_ticket: Option<u64>,
     pub winner: Option<Pubkey>,
+    /// The Switchboard On-Demand `RandomnessAccountData` PDA bound to this
+    /// round's draw. Set when `commit_draw_public` runs; read at settle time
+    /// to verify the same account flows through both halves of the commit-
+    /// reveal handshake. Spec calls this `vrf_request` (line 134) — kept the
+    /// name for spec-fidelity even though "randomness account" is the
+    /// On-Demand term.
     pub vrf_request: Option<Pubkey>,
+    /// Slot at which `commit_draw_public` ran. Settle requires the randomness
+    /// account's `seed_slot` and current `clock.slot` to satisfy Switchboard's
+    /// freshness check; storing this lets us reason about retries.
+    pub commit_slot: u64,
+    /// Lamports actually refunded from the pool to the commit caller (capped
+    /// at `VRF_COST_LAMPORTS`). Subtracted from the protocol fee at settle so
+    /// the treasury share is `protocol_fee - vrf_paid`.
+    pub vrf_paid: u64,
     pub bump: u8,
 }
 

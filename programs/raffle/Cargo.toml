@@ -22,6 +22,9 @@ custom-panic = []
 
 [dependencies]
 anchor-lang = "1.0.2"
+# Switchboard On-Demand integration is done by inlined raw-bytes parsing
+# (see src/vrf.rs) rather than depending on the `switchboard-on-demand`
+# crate. See DESIGN_DECISIONS.md D-035 for why.
 
 [dev-dependencies]
 litesvm = "0.10.0"

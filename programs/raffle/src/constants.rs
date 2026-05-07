@@ -34,3 +34,19 @@ pub const CONFIG_SEED: &[u8] = b"config";
 pub const COUNTER_SEED: &[u8] = b"counter";
 pub const PUBLIC_POOL_SEED: &[u8] = b"public_pool";
 pub const BATCH_SEED: &[u8] = b"batch";
+
+// VRF constants (D-030, D-033).
+//
+// VRF_COST_LAMPORTS is the *cap* the protocol will refund a caller from the
+// pool's protocol fee. Real Switchboard On-Demand cost is paid by the caller
+// in the same transaction (via the bundled commit_ix), and we then refund up
+// to this amount from the pool's fee accrual. Set to 0.002 SOL — matches the
+// Switchboard V2 published number (the V3/On-Demand model is reportedly
+// cheaper, so this cap is conservative; protocol will under-refund slightly
+// if real cost is lower, never over-refund).
+pub const VRF_COST_LAMPORTS: u64 = 2_000_000;
+
+// Permissionless `retry_draw_public` is unlocked this many seconds after
+// `close_time` if the pool is still in `AwaitingVrf`. Switchboard SLA is
+// typically <30s, so 1h is comfortable margin.
+pub const RETRY_TIMEOUT_SECS: i64 = 3600;

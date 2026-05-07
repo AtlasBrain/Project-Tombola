@@ -19,4 +19,22 @@ pub enum ErrorCode {
     ZeroQuantity, // 6005
     #[msg("Arithmetic overflow")]
     Overflow, // 6006
+
+    // ----- step 4 -----
+    #[msg("Pool's close_time has not yet passed")]
+    PoolNotClosed, // 6007
+    #[msg("Pool is not in AwaitingVrf state")]
+    PoolNotAwaitingVrf, // 6008
+    #[msg("Provided randomness account does not match the one stored at commit time")]
+    RandomnessAccountMismatch, // 6009
+    #[msg("Switchboard randomness account is malformed or has wrong discriminator")]
+    InvalidRandomnessAccount, // 6010
+    #[msg("Randomness is not yet revealed for this slot")]
+    RandomnessNotReady, // 6011
+    #[msg("Provided winning batch does not contain the winning ticket id")]
+    WrongWinningBatch, // 6012
+    #[msg("Retry timeout has not elapsed since close_time")]
+    RetryNotElapsed, // 6013
+    #[msg("Treasury account does not match ProtocolConfig.treasury")]
+    TreasuryMismatch, // 6014
 }

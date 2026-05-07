@@ -9,6 +9,7 @@ pub mod constants;
 pub mod error;
 pub mod instructions;
 pub mod state;
+pub mod vrf;
 
 use anchor_lang::prelude::*;
 
@@ -18,15 +19,24 @@ use anchor_lang::prelude::*;
 // them into scope with a private `use` so the macro can find them at
 // `crate::__client_accounts_*` without re-exporting them externally.
 pub use instructions::buy_ticket_public::BuyTicketPublic;
+pub use instructions::commit_draw_public::CommitDrawPublic;
 pub use instructions::initialize_protocol::InitializeProtocol;
 pub use instructions::initialize_public_pool::InitializePublicPool;
+pub use instructions::retry_draw_public::RetryDrawPublic;
+pub use instructions::settle_draw_public::SettleDrawPublic;
 
 #[allow(unused_imports)]
 use instructions::buy_ticket_public::__client_accounts_buy_ticket_public;
 #[allow(unused_imports)]
+use instructions::commit_draw_public::__client_accounts_commit_draw_public;
+#[allow(unused_imports)]
 use instructions::initialize_protocol::__client_accounts_initialize_protocol;
 #[allow(unused_imports)]
 use instructions::initialize_public_pool::__client_accounts_initialize_public_pool;
+#[allow(unused_imports)]
+use instructions::retry_draw_public::__client_accounts_retry_draw_public;
+#[allow(unused_imports)]
+use instructions::settle_draw_public::__client_accounts_settle_draw_public;
 
 pub use constants::*;
 pub use state::*;
@@ -69,5 +79,41 @@ pub mod raffle {
         quantity: u64,
     ) -> Result<()> {
         super::instructions::buy_ticket_public::handler(ctx, pool_type, round, quantity)
+    }
+
+    /// Commits a public-pool round to a Switchboard randomness draw. Must be
+    /// bundled by the client with `Switchboard.commitIx(queue)` in the same
+    /// transaction. Permissionless. Spec calls this `request_draw_public`
+    /// (line 207) — renamed per D-031.
+    pub fn commit_draw_public(
+        ctx: Context<CommitDrawPublic>,
+        pool_type: u8,
+        round: u64,
+    ) -> Result<()> {
+        super::instructions::commit_draw_public::handler(ctx, pool_type, round)
+    }
+
+    /// Reveals the random value, picks the winner, transfers the winner's
+    /// 99.5% share + the treasury's `protocol_fee - vrf_paid` share, and
+    /// transitions the pool to Resolved. Permissionless. Spec calls this
+    /// `fulfill_draw_public` (line 207) — renamed per D-031.
+    pub fn settle_draw_public(
+        ctx: Context<SettleDrawPublic>,
+        pool_type: u8,
+        round: u64,
+    ) -> Result<()> {
+        super::instructions::settle_draw_public::handler(ctx, pool_type, round)
+    }
+
+    /// Resets a pool stuck in `AwaitingVrf` back to `Open` so a new
+    /// `commit_draw_public` can run. Callable only after
+    /// `RETRY_TIMEOUT_SECS` (1 hour, D-033) has elapsed past `close_time`.
+    /// Permissionless.
+    pub fn retry_draw_public(
+        ctx: Context<RetryDrawPublic>,
+        pool_type: u8,
+        round: u64,
+    ) -> Result<()> {
+        super::instructions::retry_draw_public::handler(ctx, pool_type, round)
     }
 }
