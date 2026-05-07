@@ -1,3 +1,10 @@
+// Suppresses a clippy false-positive emitted by Anchor's `#[program]` macro
+// expansion (an `Err`-returning generated dispatch wrapper that clippy can't
+// statically prove returns). Crate-scoped because the warning fires on the
+// macro line itself; narrower `#[allow]` annotations on the `#[program]` mod
+// don't reach into the expansion.
+#![allow(clippy::diverging_sub_expression)]
+
 pub mod constants;
 pub mod error;
 pub mod instructions;
@@ -45,10 +52,6 @@ pub mod raffle {
         pool_type: u8,
         first_close_time: i64,
     ) -> Result<()> {
-        super::instructions::initialize_public_pool::handler(
-            ctx,
-            pool_type,
-            first_close_time,
-        )
+        super::instructions::initialize_public_pool::handler(ctx, pool_type, first_close_time)
     }
 }

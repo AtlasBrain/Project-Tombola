@@ -6,16 +6,19 @@
 //! protocol to have been initialized first — it only creates per-pool-type
 //! state.
 
+// `litesvm::types::TransactionResult` carries a 200+ byte Err variant that
+// clippy flags via `result_large_err`. We don't control LiteSVM's type, and
+// boxing it in test helpers buys nothing. Suppressed at file scope.
+#![allow(clippy::result_large_err)]
+
 mod common;
 
 use {
     anchor_lang::{InstructionData, ToAccountMetas},
     common::*,
     raffle::{
-        accounts::InitializePublicPool as InitializePublicPoolAccounts,
-        constants::*,
-        instruction::InitializePublicPool as InitializePublicPoolArgs,
-        state::PoolState,
+        accounts::InitializePublicPool as InitializePublicPoolAccounts, constants::*,
+        instruction::InitializePublicPool as InitializePublicPoolArgs, state::PoolState,
     },
     solana_instruction::Instruction,
     solana_keypair::Keypair,
@@ -28,10 +31,7 @@ use {
 const ERR_INVALID_POOL_TYPE: u32 = 6001;
 const ERR_INVALID_CLOSE_TIME: u32 = 6002;
 
-fn fails_with_anchor_error(
-    result: litesvm::types::TransactionResult,
-    expected_code: u32,
-) -> bool {
+fn fails_with_anchor_error(result: litesvm::types::TransactionResult, expected_code: u32) -> bool {
     match result {
         Ok(_) => false,
         Err(meta) => meta
@@ -83,8 +83,7 @@ fn send_init_public_pool(
     first_close_time: i64,
 ) -> litesvm::types::TransactionResult {
     let ix = build_initialize_public_pool_ix(payer, pool_type, first_close_time);
-    let msg =
-        Message::new_with_blockhash(&[ix], Some(&payer.pubkey()), &svm.latest_blockhash());
+    let msg = Message::new_with_blockhash(&[ix], Some(&payer.pubkey()), &svm.latest_blockhash());
     let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[payer]).unwrap();
     svm.send_transaction(tx)
 }
@@ -106,8 +105,7 @@ fn initialize_public_pool_weekly_creates_counter_and_round_one() {
     // Counter
     let counter_acc = svm.get_account(&counter_pda(POOL_TYPE_WEEKLY)).unwrap();
     let counter: raffle::PoolTypeCounter =
-        anchor_lang::AccountDeserialize::try_deserialize(&mut counter_acc.data.as_slice())
-            .unwrap();
+        anchor_lang::AccountDeserialize::try_deserialize(&mut counter_acc.data.as_slice()).unwrap();
     assert_eq!(counter.pool_type, POOL_TYPE_WEEKLY);
     assert_eq!(counter.current_round, 1);
 
@@ -118,8 +116,14 @@ fn initialize_public_pool_weekly_creates_counter_and_round_one() {
     assert_eq!(pool.pool_type, POOL_TYPE_WEEKLY);
     assert_eq!(pool.round_number, 1);
     assert_eq!(pool.close_time, close_time);
-    assert!(pool.open_time > 0, "open_time must be set from Clock sysvar");
-    assert!(pool.open_time < close_time, "open_time must precede close_time");
+    assert!(
+        pool.open_time > 0,
+        "open_time must be set from Clock sysvar"
+    );
+    assert!(
+        pool.open_time < close_time,
+        "open_time must precede close_time"
+    );
     assert_eq!(
         pool.ticket_price, TICKET_PRICE_LAMPORTS,
         "ticket price must lock to spec value"

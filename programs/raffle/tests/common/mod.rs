@@ -66,7 +66,8 @@ fn patch_upgrade_authority(svm: &mut LiteSVM, upgrade_authority: Pubkey) {
         executable: existing.executable,
         rent_epoch: existing.rent_epoch,
     };
-    svm.set_account(pd_addr, patched).expect("patch program_data");
+    svm.set_account(pd_addr, patched)
+        .expect("patch program_data");
 }
 
 /// Set the Clock sysvar to `TEST_CLOCK_UNIX`. LiteSVM defaults it to 0, which

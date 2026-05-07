@@ -53,15 +53,14 @@ fn build_initialize_protocol_ix(
 /// `error.rs`. Unauthorized is variant 0 → 6000.
 const ERR_UNAUTHORIZED: u32 = 6000;
 
-fn fails_with_anchor_error(
-    result: litesvm::types::TransactionResult,
-    expected_code: u32,
-) -> bool {
+fn fails_with_anchor_error(result: litesvm::types::TransactionResult, expected_code: u32) -> bool {
     match result {
         Ok(_) => false,
-        Err(meta) => meta.meta.logs.iter().any(|l| {
-            l.contains(&format!("Error Number: {}", expected_code))
-        }),
+        Err(meta) => meta
+            .meta
+            .logs
+            .iter()
+            .any(|l| l.contains(&format!("Error Number: {}", expected_code))),
     }
 }
 
@@ -73,11 +72,7 @@ fn initialize_protocol_writes_config_fields() {
     let vrf_oracle = Pubkey::new_unique();
 
     let ix = build_initialize_protocol_ix(&deployer, treasury, vrf_oracle);
-    let msg = Message::new_with_blockhash(
-        &[ix],
-        Some(&deployer.pubkey()),
-        &svm.latest_blockhash(),
-    );
+    let msg = Message::new_with_blockhash(&[ix], Some(&deployer.pubkey()), &svm.latest_blockhash());
     let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&deployer]).unwrap();
 
     svm.send_transaction(tx).expect("initialize_protocol tx");
@@ -87,16 +82,24 @@ fn initialize_protocol_writes_config_fields() {
     // Pubkey::default() before any writes — those defaults are what catches
     // the stub handler.
     let cfg_account = svm.get_account(&config_pda()).expect("config exists");
-    let cfg: raffle::ProtocolConfig = anchor_lang::AccountDeserialize::try_deserialize(
-        &mut cfg_account.data.as_slice(),
-    )
-    .expect("deserialize ProtocolConfig");
+    let cfg: raffle::ProtocolConfig =
+        anchor_lang::AccountDeserialize::try_deserialize(&mut cfg_account.data.as_slice())
+            .expect("deserialize ProtocolConfig");
 
     assert_eq!(cfg.treasury, treasury, "treasury must equal arg");
     assert_eq!(cfg.vrf_oracle, vrf_oracle, "vrf_oracle must equal arg");
-    assert_eq!(cfg.protocol_fee_bps, 50, "protocol fee must be 50 bps (spec § Payout split)");
-    assert_eq!(cfg.max_creator_fee_bps, 500, "max creator fee must be 500 bps");
-    assert_ne!(cfg.bump, 0, "bump must be set (canonical bump never 0 in practice for this PDA)");
+    assert_eq!(
+        cfg.protocol_fee_bps, 50,
+        "protocol fee must be 50 bps (spec § Payout split)"
+    );
+    assert_eq!(
+        cfg.max_creator_fee_bps, 500,
+        "max creator fee must be 500 bps"
+    );
+    assert_ne!(
+        cfg.bump, 0,
+        "bump must be set (canonical bump never 0 in practice for this PDA)"
+    );
 }
 
 #[test]
@@ -111,16 +114,8 @@ fn initialize_protocol_rejects_caller_who_isnt_upgrade_authority() {
     let attacker = Keypair::new();
     svm.airdrop(&attacker.pubkey(), 10_000_000_000).unwrap();
 
-    let ix = build_initialize_protocol_ix(
-        &attacker,
-        Pubkey::new_unique(),
-        Pubkey::new_unique(),
-    );
-    let msg = Message::new_with_blockhash(
-        &[ix],
-        Some(&attacker.pubkey()),
-        &svm.latest_blockhash(),
-    );
+    let ix = build_initialize_protocol_ix(&attacker, Pubkey::new_unique(), Pubkey::new_unique());
+    let msg = Message::new_with_blockhash(&[ix], Some(&attacker.pubkey()), &svm.latest_blockhash());
     let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&attacker]).unwrap();
 
     let result = svm.send_transaction(tx);
@@ -141,25 +136,15 @@ fn initialize_protocol_rejects_second_call() {
 
     // 1st call
     let ix1 = build_initialize_protocol_ix(&deployer, treasury, vrf_oracle);
-    let msg1 = Message::new_with_blockhash(
-        &[ix1],
-        Some(&deployer.pubkey()),
-        &svm.latest_blockhash(),
-    );
+    let msg1 =
+        Message::new_with_blockhash(&[ix1], Some(&deployer.pubkey()), &svm.latest_blockhash());
     let tx1 = VersionedTransaction::try_new(VersionedMessage::Legacy(msg1), &[&deployer]).unwrap();
     svm.send_transaction(tx1).expect("first init succeeds");
 
     // 2nd call (same deployer, different args) — must fail.
-    let ix2 = build_initialize_protocol_ix(
-        &deployer,
-        Pubkey::new_unique(),
-        Pubkey::new_unique(),
-    );
-    let msg2 = Message::new_with_blockhash(
-        &[ix2],
-        Some(&deployer.pubkey()),
-        &svm.latest_blockhash(),
-    );
+    let ix2 = build_initialize_protocol_ix(&deployer, Pubkey::new_unique(), Pubkey::new_unique());
+    let msg2 =
+        Message::new_with_blockhash(&[ix2], Some(&deployer.pubkey()), &svm.latest_blockhash());
     let tx2 = VersionedTransaction::try_new(VersionedMessage::Legacy(msg2), &[&deployer]).unwrap();
     let result = svm.send_transaction(tx2);
     assert!(result.is_err(), "second initialize_protocol must fail");
@@ -167,10 +152,9 @@ fn initialize_protocol_rejects_second_call() {
     // The on-chain config must still reflect the *first* call's args, not the
     // second call's, proving no state leaked through.
     let cfg_account = svm.get_account(&config_pda()).expect("config exists");
-    let cfg: raffle::ProtocolConfig = anchor_lang::AccountDeserialize::try_deserialize(
-        &mut cfg_account.data.as_slice(),
-    )
-    .expect("deserialize ProtocolConfig");
+    let cfg: raffle::ProtocolConfig =
+        anchor_lang::AccountDeserialize::try_deserialize(&mut cfg_account.data.as_slice())
+            .expect("deserialize ProtocolConfig");
     assert_eq!(cfg.treasury, treasury, "first treasury must persist");
     assert_eq!(cfg.vrf_oracle, vrf_oracle, "first vrf_oracle must persist");
 }
