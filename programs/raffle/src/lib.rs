@@ -24,6 +24,7 @@ pub use instructions::commit_draw_public::CommitDrawPublic;
 pub use instructions::create_private_pool::CreatePrivatePool;
 pub use instructions::initialize_protocol::InitializeProtocol;
 pub use instructions::initialize_public_pool::InitializePublicPool;
+pub use instructions::redeem_invite_code::{RedeemInviteCodeOneTicket, RedeemInviteCodeWhitelist};
 pub use instructions::reopen_public_pool::ReopenPublicPool;
 pub use instructions::retry_draw_public::RetryDrawPublic;
 pub use instructions::settle_draw_public::SettleDrawPublic;
@@ -38,6 +39,10 @@ use instructions::create_private_pool::__client_accounts_create_private_pool;
 use instructions::initialize_protocol::__client_accounts_initialize_protocol;
 #[allow(unused_imports)]
 use instructions::initialize_public_pool::__client_accounts_initialize_public_pool;
+#[allow(unused_imports)]
+use instructions::redeem_invite_code::{
+    __client_accounts_redeem_invite_code_one_ticket, __client_accounts_redeem_invite_code_whitelist,
+};
 #[allow(unused_imports)]
 use instructions::reopen_public_pool::__client_accounts_reopen_public_pool;
 #[allow(unused_imports)]
@@ -152,5 +157,28 @@ pub mod raffle {
             access_mode,
             merkle_root,
         )
+    }
+
+    /// Redeems an invite code on a `WhitelistMode` private pool. Creates the
+    /// `RedeemedCode` (replay guard) and `Whitelisted` PDAs. Buyer pays only
+    /// rent; tickets are bought separately via `buy_ticket_private`.
+    pub fn redeem_invite_code_whitelist(
+        ctx: Context<RedeemInviteCodeWhitelist>,
+        code: Vec<u8>,
+        proof: Vec<[u8; 32]>,
+    ) -> Result<()> {
+        super::instructions::redeem_invite_code::handler_whitelist(ctx, code, proof)
+    }
+
+    /// Redeems an invite code on a `OneCodePerTicket` private pool. Creates
+    /// the `RedeemedCode` PDA AND mints exactly one ticket atomically: a
+    /// fresh `TicketBatch` is created and `ticket_price` lamports flow from
+    /// buyer to pool.
+    pub fn redeem_invite_code_one_ticket(
+        ctx: Context<RedeemInviteCodeOneTicket>,
+        code: Vec<u8>,
+        proof: Vec<[u8; 32]>,
+    ) -> Result<()> {
+        super::instructions::redeem_invite_code::handler_one_ticket(ctx, code, proof)
     }
 }

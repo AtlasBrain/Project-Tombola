@@ -266,6 +266,91 @@ pub fn set_test_slot(svm: &mut LiteSVM, slot: u64) {
     svm.set_sysvar(&clock);
 }
 
+// ==================== Merkle test helpers ====================
+//
+// Mirrors the on-chain `merkle::hash_leaf` + `verify_proof` scheme so tests
+// can build a tree, snapshot the root, and produce proofs for known leaves.
+// Same scheme as `programs/raffle/src/merkle.rs` tests (D-046, D-047).
+
+use solana_keccak_hasher as keccak;
+
+/// On-chain leaf-hash function (must match `raffle::merkle::hash_leaf`).
+pub fn hash_leaf(code: &[u8]) -> [u8; 32] {
+    let inner = keccak::hashv(&[code]).to_bytes();
+    keccak::hashv(&[&inner]).to_bytes()
+}
+
+/// Builds a sorted-pair Merkle tree from the given leaf hashes; returns the
+/// root and the layered tree (used by `proof_for`).
+pub fn build_merkle_tree(leaves: Vec<[u8; 32]>) -> ([u8; 32], Vec<Vec<[u8; 32]>>) {
+    assert!(!leaves.is_empty(), "empty tree");
+    let mut layers = vec![leaves];
+    while layers.last().unwrap().len() > 1 {
+        let cur = layers.last().unwrap();
+        let mut next = Vec::with_capacity(cur.len().div_ceil(2));
+        for chunk in cur.chunks(2) {
+            if chunk.len() == 2 {
+                let (a, b) = if chunk[0] <= chunk[1] {
+                    (chunk[0], chunk[1])
+                } else {
+                    (chunk[1], chunk[0])
+                };
+                next.push(keccak::hashv(&[&a, &b]).to_bytes());
+            } else {
+                next.push(chunk[0]);
+            }
+        }
+        layers.push(next);
+    }
+    let root = layers.last().unwrap()[0];
+    (root, layers)
+}
+
+/// Produces the proof for the leaf at `index` in the layered tree.
+pub fn proof_for(layers: &[Vec<[u8; 32]>], mut index: usize) -> Vec<[u8; 32]> {
+    let mut proof = Vec::new();
+    for layer in &layers[..layers.len() - 1] {
+        let sibling_idx = index ^ 1;
+        if sibling_idx < layer.len() {
+            proof.push(layer[sibling_idx]);
+        }
+        index /= 2;
+    }
+    proof
+}
+
+/// Hash, layered tree, and Merkle root for a set of raw codes.
+pub type TreeBundle = (Vec<[u8; 32]>, Vec<Vec<[u8; 32]>>, [u8; 32]);
+
+/// Convenience: build the leaves + tree + root from raw codes in one call.
+pub fn merkle_tree_from_codes(codes: &[&[u8]]) -> TreeBundle {
+    let leaves: Vec<[u8; 32]> = codes.iter().map(|c| hash_leaf(c)).collect();
+    let (root, layers) = build_merkle_tree(leaves.clone());
+    (leaves, layers, root)
+}
+
+// ==================== Private-pool PDA derivation ====================
+
+pub fn private_pool_pda(creator: &Pubkey, pool_id: u64) -> Pubkey {
+    Pubkey::find_program_address(
+        &[b"private_pool", creator.as_ref(), &pool_id.to_le_bytes()],
+        &PROGRAM_ID,
+    )
+    .0
+}
+
+pub fn redemption_pda(pool: &Pubkey, code_hash: &[u8; 32]) -> Pubkey {
+    Pubkey::find_program_address(&[b"redeem", pool.as_ref(), code_hash], &PROGRAM_ID).0
+}
+
+pub fn whitelisted_pda(pool: &Pubkey, wallet: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(
+        &[b"whitelisted", pool.as_ref(), wallet.as_ref()],
+        &PROGRAM_ID,
+    )
+    .0
+}
+
 // ==================== Higher-level "ready for settle" setup ====================
 
 /// Output of [`setup_committed_pool`]. Holds the SVM and every pubkey/keypair

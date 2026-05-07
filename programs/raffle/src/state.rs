@@ -123,6 +123,34 @@ pub struct PrivatePool {
     pub bump: u8,
 }
 
+/// Marker PDA proving an invite code has been redeemed against a private
+/// pool. Existence of this account = the code is consumed; reuse is
+/// rejected by Anchor's `init` constraint when a buyer tries the same code
+/// hash twice (spec line 90).
+///
+/// PDA seeds: `[REDEEM_SEED, pool.as_ref(), &code_hash]`.
+#[account]
+#[derive(InitSpace)]
+pub struct RedeemedCode {
+    pub pool: Pubkey,
+    pub code_hash: [u8; 32],
+    pub redeemer: Pubkey,
+    pub bump: u8,
+}
+
+/// Whitelist marker for `WhitelistMode` private pools — its existence
+/// authorises the wallet to call `buy_ticket_private` on the pool any
+/// number of times (spec lines 88, 178–181).
+///
+/// PDA seeds: `[WHITELISTED_SEED, pool.as_ref(), wallet.as_ref()]`.
+#[account]
+#[derive(InitSpace)]
+pub struct Whitelisted {
+    pub pool: Pubkey,
+    pub wallet: Pubkey,
+    pub bump: u8,
+}
+
 /// Records a contiguous range of ticket IDs minted in a *single* call to
 /// `buy_ticket_public` (or `buy_ticket_private`). One `TicketBatch` PDA per
 /// purchase — see DESIGN_DECISIONS.md D-025 for why "one per (buyer, pool)"

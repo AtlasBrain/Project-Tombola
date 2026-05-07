@@ -51,4 +51,10 @@ pub enum ErrorCode {
     CreatorFeeTooHigh, // 6018
     #[msg("Ticket price must be greater than zero")]
     InvalidTicketPrice, // 6019
+
+    // ----- step 9 -----
+    #[msg("Merkle proof did not reconstruct the pool's stored root")]
+    InvalidMerkleProof, // 6020
+    #[msg("Instruction does not match the pool's access mode")]
+    WrongAccessMode, // 6021
 }

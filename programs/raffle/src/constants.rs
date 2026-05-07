@@ -39,6 +39,8 @@ pub const COUNTER_SEED: &[u8] = b"counter";
 pub const PUBLIC_POOL_SEED: &[u8] = b"public_pool";
 pub const PRIVATE_POOL_SEED: &[u8] = b"private_pool";
 pub const BATCH_SEED: &[u8] = b"batch";
+pub const REDEEM_SEED: &[u8] = b"redeem";
+pub const WHITELISTED_SEED: &[u8] = b"whitelisted";
 
 // VRF constants (D-030, D-033).
 //

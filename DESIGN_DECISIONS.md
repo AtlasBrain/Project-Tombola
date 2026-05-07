@@ -456,6 +456,34 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 - **If a future upgrade needs to *lower* the cap:** ship a redeploy that lowers `MAX_CREATOR_FEE_BPS`. Existing pools keep their fees (they're locked in at creation); new pools get the lower cap. Clean.
 - **Date:** 2026-05-08.
 
+---
+
+## Step 9 — `redeem_invite_code`
+
+### D-052 — Two instructions (`_whitelist`, `_one_ticket`), not one with a mode branch
+
+- **Decision:** Spec line 213 lists a single `redeem_invite_code(pool, code, merkle_proof)` instruction. We ship *two*: `redeem_invite_code_whitelist` and `redeem_invite_code_one_ticket`. Each has its own `#[derive(Accounts)]` context with the right per-mode accounts (`Whitelisted` PDA vs `TicketBatch` PDA).
+- **Why split:** Anchor's `init` constraints fire *before* the handler runs, unconditionally. There is no "init this account only if the runtime branch picks it" path. A single instruction handling both modes would have to:
+  - either init both `Whitelisted` AND `TicketBatch` PDAs always, leaving one of them with garbage data and wasting rent (~2× ~1M lamports per redeem); or
+  - drop the `init` constraint and use raw `system_program::create_account` CPIs inside the handler, manually picking which one to create. Adds ~80 LoC of boilerplate per instruction and loses Anchor's PDA-derivation safety net.
+- **Trade-off:** clients have to call the right instruction for the pool's access_mode. We mitigate by having each handler explicitly check `access_mode == expected_mode` and rejecting with `WrongAccessMode` (6021) — a clear error rather than a confusing PDA-derivation failure.
+- **Spec compliance:** the spec wording ("redeem_invite_code … WhitelistMode or OneCodePerTicket") is loose. The on-chain semantics are identical to spec; only the wire-level instruction count differs.
+- **Date:** 2026-05-08.
+
+### D-053 — Code hashing happens inside the PDA seed expression, not via an explicit `code_hash` arg
+
+- **Decision:** Both redeem account contexts include `seeds = [REDEEM_SEED, pool.key().as_ref(), &merkle::hash_leaf(&code)]`. Anchor's seed expression supports arbitrary Rust calls; `hash_leaf(&code)` runs at constraint-evaluation time and feeds the resulting 32-byte hash into the seed array.
+- **Alternative considered:** take `code_hash: [u8; 32]` as an explicit instruction arg, use it in the seed, AND verify in the handler that `merkle::hash_leaf(&code) == code_hash`.
+- **Why we picked the inline form:** one fewer arg, one fewer constraint, no risk of the buyer passing a mismatched (code, code_hash) pair. The CU cost of two extra keccak hashes inside the seed evaluation is negligible (~170 CU total, < 0.1% of the 200k CU budget).
+- **Date:** 2026-05-08.
+
+### D-054 — Replay protection lives in Anchor's `init` constraint on `RedeemedCode`, no manual seen-set
+
+- **Decision:** The `RedeemedCode` PDA at `[REDEEM_SEED, pool, code_hash]` exists if and only if the code has been redeemed. `init` constraint catches re-redemption; second tx fails with the standard "account already in use" error.
+- **Why:** zero handler code for the replay check; the runtime guarantees uniqueness. Cheap rent (~1M lamports per redemption record).
+- **Tested by:** `redeem_whitelist_replay_same_code_fails` — a second buyer tries the same code and the tx fails. (One of the few tests that passes during the RED phase too — Anchor's init-constraint runs whether the handler is a stub or implemented.)
+- **Date:** 2026-05-08.
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:
