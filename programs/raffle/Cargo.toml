@@ -22,6 +22,10 @@ custom-panic = []
 
 [dependencies]
 anchor-lang = "1.0.2"
+# keccak256 syscall used by src/merkle.rs (D-046). Anchor 1.0's
+# `anchor_lang::solana_program` re-export was trimmed and no longer
+# includes keccak.
+solana-keccak-hasher = "3"
 # Switchboard On-Demand integration is done by inlined raw-bytes parsing
 # (see src/vrf.rs) rather than depending on the `switchboard-on-demand`
 # crate. See DESIGN_DECISIONS.md D-035 for why.

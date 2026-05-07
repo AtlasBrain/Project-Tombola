@@ -393,16 +393,48 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+## Step 7 — Merkle module
+
+### D-046 — Hash function: `keccak256` (resolves spec line 300 open item)
+
+- **Decision:** Merkle leaf and node hashing both use `keccak256` via `solana_program::keccak::hashv`.
+- **Spec said:** "Exact hash function for Merkle codes (`keccak256` vs `sha256` — pick one, document, stick with it)" (line 300).
+- **Why keccak256:**
+  - Solana's `keccak::hashv` is a single syscall (~85 CU on devnet/mainnet); equivalent to sha256 in cost. Cost isn't the deciding factor.
+  - Most Solana ecosystem tooling that involves Merkle proofs (Metaplex, MerkleDistributor, OpenZeppelin's MerkleProof.sol on Solana ports) uses keccak256. Convention matters for client-library reuse.
+  - keccak256 has no length-extension attacks (sha256 does). Not relevant for the closed length 64-byte node concat used here, but a marginal robustness gain.
+- **Locked in for:** leaf hash (`hash_leaf`), node hash, root verification. Off-chain TS SDK in step 11 must use a matching `keccak256` implementation (e.g. ethereum-cryptography or @noble/hashes).
+- **Date:** 2026-05-08.
+
+### D-047 — OpenZeppelin scheme: double-hashed leaves + sorted-pair node concat
+
+- **Decision:**
+  - **Leaf hash:** `hash_leaf(code) = keccak256(keccak256(code))`. Double-hashed.
+  - **Node hash:** `node(L, R) = keccak256(min(L, R) || max(L, R))`. Sorted-pair: smaller 32-byte hash first.
+- **Why double-hash leaves:** prevents second-preimage attacks. Without it, an attacker who can choose codes could craft a 64-byte "code" whose `keccak256(code)` collides with `keccak256(left || right)` for some legitimate internal node, then submit it as if it were a node-as-leaf forgery. Double-hashing the leaf domain-separates it: leaf hashes are always `keccak(32-byte digest)` while node hashes are always `keccak(64-byte concat)` — different input lengths, same hash function, no collision class shared.
+- **Why sorted-pair node concat:** the proof doesn't need to encode left/right direction. Both prover and verifier sort. Saves 1 bit per proof step (small but free) and simplifies client code.
+- **Sources:** OpenZeppelin's [MerkleProof.sol](https://docs.openzeppelin.com/contracts/4.x/api/utils#MerkleProof) is the canonical reference. Its idioms are the de facto standard across EVM and Solana ecosystems.
+- **Locked in for:** Rust on-chain verification, TS SDK off-chain tree construction (step 11).
+- **Date:** 2026-05-08.
+
+### D-048 — Constant-time root comparison via XOR-OR loop, no `subtle` crate dependency
+
+- **Decision:** `constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool` is hand-written, OR'ing per-byte XOR diffs into a single accumulator — no early return.
+- **Spec said:** "Merkle proof verification must use a constant-time comparison and a documented hash function" (line 238).
+- **Why hand-rolled vs adding `subtle` or `constant_time_eq` crate:** the comparison is 32 bytes of trivial code (~6 lines). Pulling a crate adds dependency surface for a function smaller than its docstring. The hand-rolled version is auditable in 30 seconds.
+- **Caveat:** rustc may optimize this to short-circuit logic. We compile with `[profile.release] overflow-checks = true; lto = "fat"; codegen-units = 1` (Anchor scaffold default) which is aggressive. To be safe, the implementation uses bitwise-OR of XOR diffs (no boolean `&&`) so there's no logical short-circuit the optimizer could insert. If the protocol ever ships a higher-stakes constant-time path, reach for `subtle::ConstantTimeEq` which uses `black_box` to defeat the optimizer.
+- **Date:** 2026-05-08.
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:
 
 | Item | Spec ref | Status |
 |---|---|---|
-| Hash function for Merkle (keccak256 vs sha256) | line 300 | Step 7 |
+| Hash function for Merkle (keccak256 vs sha256) | line 300 | **Resolved D-046** (keccak256 + OZ scheme D-047) |
 | Min/max bounds for private pool duration | line 301 | Step 8 |
 | VRF cost estimate per draw (does 0.5% fee cover it?) | line 302 | **Resolved D-030** (caller absorbs shortfall) |
 | `request_draw_*` permissionless vs rate-limited | line 303 | **Resolved D-031** (state machine serializes; no extra rate limit) |
-| Ticket-batch lookup mechanism beyond 10k batches | line 304 | Step 6 |
+| Ticket-batch lookup mechanism beyond 10k batches | line 304 | Step 12 audit-prep (out-of-scope for v1 unit tests) |
 
 ---
