@@ -510,6 +510,50 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 - **TDD note:** all three close tests passed in the RED phase too, because the constraint logic is in the macro, not the handler. The tests still validate the behavior (rent refund, non-creator rejection, non-zero rejection) — just the test runner sees no "RED" because there's no handler logic to be missing.
 - **Date:** 2026-05-08.
 
+## Step 11 — TS SDK + scripts + devnet smoke test
+
+### D-058 — TS client library is `@solana/kit`, not `@coral-xyz/anchor`
+
+- **Decision:** The SDK and scripts are written against `@solana/kit` v6.8+ with the standard plugins (`@solana/kit-plugin-rpc`, `@solana/kit-plugin-signer`). Anchor program-specific calls go through Codama-generated builders (D-061), so we never reach for the Anchor TS framework.
+- **What we considered:**
+  - `@coral-xyz/anchor` — auto-derives `Program<Idl>` from the IDL, zero glue code. Familiar to Anchor devs.
+  - `@solana/web3.js` v1 + hand-rolled borsh — maximum control, no SDK lock-in, but the most boilerplate.
+- **Why we picked Kit:** Kit is the modern, tree-shakable, functional API direction of the Solana JS ecosystem. Smaller bundles, native codecs, plugin composition that pairs naturally with Codama-generated clients (which themselves emit Kit-compatible types). Anchor's TS client carries a ~100 kB minified surface for class-based wrappers we don't need; Kit + Codama gets us typed instruction builders + account decoders without that overhead.
+- **What this rejects:** the Anchor TS framework as the SDK's primary client. We still consume the Anchor *IDL* — that's the codegen input — but never import `@coral-xyz/anchor` at runtime.
+- **Boundary note:** Switchboard's official JS SDK still expects web3.js types (`PublicKey`, `Connection`). We isolate the conversion via `@solana/web3-compat` adapters in a single module (`sdk/src/switchboard.ts`) and never let `web3.js` types bleed into the rest of the SDK.
+- **Date:** 2026-05-08.
+
+### D-059 — Switchboard integration uses the official `@switchboard-xyz/on-demand` JS SDK
+
+- **Decision:** The SDK and devnet smoke test use `@switchboard-xyz/on-demand` to (a) discover the oracle queue, (b) build randomness account creation + commit + reveal txs, (c) wait for the oracle's reveal callback. We do NOT hand-roll these txs against documented program IDs.
+- **Why:** the SDK encapsulates the queue/oracle plumbing (oracle discovery, payer-funded randomness account rent, commit+settle staging) that takes a lot of careful code to get right at the boundary. Reimplementing it here would add hundreds of LoC and an audit-relevant attack surface for what is fundamentally a client-side helper that calls into Switchboard's program.
+- **What we still own:** the on-chain parsing of `RandomnessAccountData` via byte offsets (`programs/raffle/src/vrf.rs`, decided in D-035). The on-chain side is our trust boundary; the off-chain SDK is convenience and is replaceable.
+- **Trade-off:** dependency on Switchboard's TS package versioning. They use web3.js, so we contain it inside `sdk/src/switchboard.ts` (per D-058 boundary note).
+- **Date:** 2026-05-08.
+
+### D-060 — Step-11 smoke test is **devnet** public-pool full lifecycle, env-gated, not Surfpool
+
+- **Decision:** A single `tests/surfpool_smoke.test.ts` runs the full public-pool lifecycle (init protocol → init pool → buy 3 tickets → commit_draw_public → wait for real Switchboard reveal → settle_draw_public → assert payout math) against **devnet** with the live Switchboard On-Demand deployment. Gated by `RAFFLE_DEVNET_SMOKE=1` so the default `yarn test` does NOT hit the network or burn devnet SOL.
+- **What we considered:**
+  - Run on Surfpool with mainnet fork — Switchboard *programs* fork lazily, but Switchboard *oracles* are off-chain processes. A forked node has no oracle running it, so commit_draw would never get a reveal. Surfpool gives us realistic state, not realistic *behaviour* for cross-program flows that depend on off-chain workers.
+  - Public + private lifecycle — doubles oracle wait time + airdrop cost + flake risk. The on-chain behaviour parallels public closely (D-055), so the marginal signal is small.
+  - Minimal commit + settle only with a fabricated pool — fastest, but skips the integration of buy_ticket / batch creation / payout math, which is exactly the kind of cross-instruction wiring this test exists to catch.
+- **Why we picked devnet, full public lifecycle:** the only way to verify the byte-offset assumption from D-035 against a real Switchboard reveal is to actually receive one. Devnet is the highest-fidelity environment that can produce one without spending mainnet SOL. The full public lifecycle catches drift in the IDL, in PDA derivations, in payout math, and in the VRF parsing — all in a single ~3-minute run.
+- **Filename:** kept `tests/surfpool_smoke.test.ts` to honour the directory name from the spec scaffold even though we don't actually use Surfpool. README + the test file's top doc comment make this explicit.
+- **Date:** 2026-05-08.
+
+### D-061 — SDK shape is Codama-generated builders + a thin handwritten facade
+
+- **Decision:** `sdk/src/generated/` is committed Codama output (run `yarn codegen` to regen from `target/idl/raffle.json`). `sdk/src/{client,merkle,codes,pdas,index}.ts` is the handwritten layer. The facade exports a `RaffleClient` whose methods are 5–20 lines each, mostly: derive PDAs → call generated `getXInstruction(...)` → wrap in a Kit transaction message → return a sendable handle. End users call `client.buyTicketPublic(...)`, never the raw generated builders.
+- **What we considered:**
+  - Fully handwritten — every instruction builder + account decoder maintained by hand. Drifts from the program on every IDL change. Rejected: pure cost.
+  - Pure Codama output, no facade — generated code only. Rejected: the call sites are verbose (`getInitializePoolInstruction({ programId, accounts: { ... }, args: { ... } })` per call), PDA derivation has to be repeated by every consumer, and the generated package has no opinion about transaction assembly.
+- **Why this picks both:** Codama owns the parts that mechanically follow from the IDL (correct discriminators, account ordering, codec'd args, account decoders). The facade owns the parts that are project-specific and would need writing either way (PDA derivations from our seeds, ergonomic argument shapes, transaction composition, retry helpers).
+- **Codegen cadence:** `yarn codegen` runs on every IDL change; output is committed so consumers don't need a build step. CI verifies the committed output matches a fresh codegen.
+- **Date:** 2026-05-08.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:
