@@ -135,6 +135,7 @@ fn commit_draw_private_transitions_to_awaiting_vrf_and_records_randomness() {
     let (mut svm, pool) = setup_one_code_pool_with_tickets(4, 1_000_000_000);
     let caller = fresh_funded_buyer(&mut svm, 100_000_000);
     let randomness_pk = Pubkey::new_unique();
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
 
     commit_private(&mut svm, pool, randomness_pk, &caller).expect("commit");
 
@@ -143,6 +144,37 @@ fn commit_draw_private_transitions_to_awaiting_vrf_and_records_randomness() {
     assert_eq!(p.vrf_request, Some(randomness_pk));
     assert!(p.commit_slot > 0);
     assert_eq!(p.vrf_paid, VRF_COST_LAMPORTS);
+}
+
+/// D-066 / HIGH-1: same garbage-account guard for private pools, where the
+/// failure mode (no retry path) makes the DoS strictly worse than for public.
+#[test]
+fn commit_draw_private_with_uninitialized_randomness_account_fails() {
+    const ERR_INVALID_RANDOMNESS_ACCOUNT: u32 = 6010;
+    let (mut svm, pool) = setup_one_code_pool_with_tickets(4, 1_000_000_000);
+    let caller = fresh_funded_buyer(&mut svm, 100_000_000);
+    let randomness_pk = Pubkey::new_unique();
+    // No mock.
+
+    let result = commit_private(&mut svm, pool, randomness_pk, &caller);
+    let failed_with_expected_code = match result {
+        Ok(_) => false,
+        Err(meta) => meta.meta.logs.iter().any(|l| {
+            l.contains(&format!(
+                "Error Number: {}",
+                ERR_INVALID_RANDOMNESS_ACCOUNT
+            ))
+        }),
+    };
+    assert!(
+        failed_with_expected_code,
+        "expected InvalidRandomnessAccount (code {}) for uninitialized account",
+        ERR_INVALID_RANDOMNESS_ACCOUNT,
+    );
+
+    let p = read_private_pool(&svm, pool);
+    assert_eq!(p.state, PoolState::Open, "pool stayed Open");
+    assert_eq!(p.vrf_request, None);
 }
 
 #[test]

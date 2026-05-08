@@ -201,6 +201,9 @@ fn retry_then_recommit_caps_refund_at_remaining_protocol_fee() {
     retry(&mut setup.svm, setup.pool, &caller).expect("retry");
 
     let new_randomness = Pubkey::new_unique();
+    // D-066: pre-mock the new randomness account so re-commit's discriminator
+    // validation passes. Different account than the first-commit's.
+    mock_switchboard_randomness(&mut setup.svm, new_randomness, 0, 0, 0);
     let caller2 = fresh_funded_buyer(&mut setup.svm, 100_000_000);
     commit(&mut setup.svm, setup.pool, new_randomness, &caller2).expect("recommit");
 

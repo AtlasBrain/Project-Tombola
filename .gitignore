@@ -30,6 +30,9 @@ coverage/lcov.info
 # proptest regressions are reproduction-only; CI re-discovers via random seed.
 **/*.proptest-regressions
 
+# Ultrareview working artifacts. The findings live in commit messages + DESIGN_DECISIONS.
+REVIEW-*.md
+
 # Editor / agent session state
 .claude/
 .vscode/

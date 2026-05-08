@@ -173,6 +173,9 @@ fn full_private_pool_whitelist_lifecycle_pays_three_ways() {
 
     // 6. commit_draw_private
     let randomness_pk = Pubkey::new_unique();
+    // D-066: pre-mock so commit's discriminator validation passes; we re-mock
+    // with real values before settle.
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
     let commit_caller = fresh_funded_buyer(&mut svm, 100_000_000);
     send(
         &mut svm,

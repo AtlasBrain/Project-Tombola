@@ -205,6 +205,9 @@ fn full_public_pool_lifecycle_completes_two_rounds() {
     // 5. commit_draw_public
     // ====================================================================
     let randomness_pk = Pubkey::new_unique();
+    // D-066: pre-mock so commit's discriminator validation passes; we re-mock
+    // with the real seed_slot/reveal_slot/value before settle.
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
     let commit_caller = fresh_funded_buyer(&mut svm, 100_000_000);
     send(
         &mut svm,

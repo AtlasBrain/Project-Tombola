@@ -176,6 +176,9 @@ fn ten_thousand_batches_resolve_correctly() {
 
     // ---- 5. Commit draw ----
     let randomness_pk = Pubkey::new_unique();
+    // D-066: pre-mock so commit's discriminator validation passes; we re-mock
+    // with real values before settle.
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
     let commit_caller = fresh_funded_buyer(&mut svm, 100_000_000);
     send(
         &mut svm,

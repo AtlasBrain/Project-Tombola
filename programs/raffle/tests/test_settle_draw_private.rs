@@ -147,6 +147,8 @@ fn setup_committed_private_pool(num_tickets: usize) -> CommittedPrivate {
     svm.set_sysvar(&clock);
 
     let randomness_pk = Pubkey::new_unique();
+    // D-066: pre-mock so commit's discriminator validation passes.
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
     let caller = fresh_funded_buyer(&mut svm, 100_000_000);
     let ix = Instruction {
         program_id: PROGRAM_ID,
@@ -410,6 +412,8 @@ fn settle_draw_private_with_zero_creator_fee_pays_only_winner_and_treasury() {
     clock.unix_timestamp = TEST_CLOCK_UNIX + 25 * 60 * 60;
     svm.set_sysvar(&clock);
     let randomness_pk = Pubkey::new_unique();
+    // D-066: pre-mock so commit's discriminator validation passes.
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
     let cc = fresh_funded_buyer(&mut svm, 100_000_000);
     let ix = Instruction {
         program_id: PROGRAM_ID,

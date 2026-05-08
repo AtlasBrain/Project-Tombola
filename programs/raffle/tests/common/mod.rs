@@ -524,6 +524,10 @@ pub fn setup_committed_pool(buyer_quantities: &[u64]) -> CommittedPoolSetup {
 
     // ---- commit_draw ----
     let randomness_pk = Pubkey::new_unique();
+    // D-066: pre-mock a valid Switchboard randomness account so commit's
+    // discriminator validation passes. Tests that need real seed_slot/reveal_slot
+    // values for settle re-mock with the real values just before settle.
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
     let caller = fresh_funded_buyer(&mut svm, 100_000_000);
     let commit_accs = CommitAccs {
         pool,

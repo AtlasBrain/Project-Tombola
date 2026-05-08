@@ -3,6 +3,7 @@ use anchor_lang::prelude::*;
 use crate::constants::*;
 use crate::error::ErrorCode;
 use crate::state::{PoolState, PrivatePool};
+use crate::vrf;
 
 #[derive(Accounts)]
 pub struct CommitDrawPrivate<'info> {
@@ -39,6 +40,17 @@ pub fn handler(ctx: Context<CommitDrawPrivate>) -> Result<()> {
         now >= ctx.accounts.pool.close_time,
         ErrorCode::PoolNotClosed,
     );
+
+    // D-066 (review-2026-05-08, HIGH-1): same check as commit_draw_public.
+    // Especially important here: private pools have no retry path until
+    // step-12's HIGH-3 fix lands, so a binding to a garbage randomness
+    // account would lock the pot permanently. Validating up-front prevents
+    // that DoS.
+    if ctx.accounts.pool.total_tickets > 0 {
+        vrf::validate_randomness_account(
+            &ctx.accounts.randomness_account.to_account_info(),
+        )?;
+    }
 
     if ctx.accounts.pool.total_tickets == 0 {
         let pool = &mut ctx.accounts.pool;

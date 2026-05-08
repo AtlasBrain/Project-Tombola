@@ -124,6 +124,7 @@ fn commit_draw_transitions_open_to_awaiting_vrf_and_records_randomness_account()
 
     let caller = fresh_funded_buyer(&mut svm, 1_000_000_000);
     let randomness_pk = Pubkey::new_unique();
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
 
     commit(&mut svm, pool, randomness_pk, &caller).expect("commit succeeds");
 
@@ -205,6 +206,7 @@ fn commit_draw_second_call_fails_state_already_awaiting_vrf() {
 
     let caller_a = fresh_funded_buyer(&mut svm, 1_000_000_000);
     let randomness_pk = Pubkey::new_unique();
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
     commit(&mut svm, pool, randomness_pk, &caller_a).expect("first commit succeeds");
 
     // Pool now in AwaitingVrf. A second commit must fail.
@@ -227,8 +229,10 @@ fn commit_draw_refunds_caller_from_pool_when_fee_covers_cost() {
     let caller = fresh_funded_buyer(&mut svm, 1_000_000_000);
     let caller_before = svm.get_balance(&caller.pubkey()).unwrap();
     let pool_before = svm.get_balance(&pool).unwrap();
+    let randomness_pk = Pubkey::new_unique();
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
 
-    commit(&mut svm, pool, Pubkey::new_unique(), &caller).expect("commit");
+    commit(&mut svm, pool, randomness_pk, &caller).expect("commit");
 
     let caller_after = svm.get_balance(&caller.pubkey()).unwrap();
     let pool_after = svm.get_balance(&pool).unwrap();
@@ -263,8 +267,10 @@ fn commit_draw_caller_pays_shortfall_when_pool_fee_is_below_cost() {
 
     let caller = fresh_funded_buyer(&mut svm, 1_000_000_000);
     let pool_before = svm.get_balance(&pool).unwrap();
+    let randomness_pk = Pubkey::new_unique();
+    mock_switchboard_randomness(&mut svm, randomness_pk, 0, 0, 0);
 
-    commit(&mut svm, pool, Pubkey::new_unique(), &caller).expect("commit");
+    commit(&mut svm, pool, randomness_pk, &caller).expect("commit");
 
     let pool_after = svm.get_balance(&pool).unwrap();
     let expected_refund: u64 = 10 * TICKET_PRICE_LAMPORTS * 50 / 10_000; // 500_000
@@ -278,5 +284,74 @@ fn commit_draw_caller_pays_shortfall_when_pool_fee_is_below_cost() {
     assert_eq!(
         p.vrf_paid, expected_refund,
         "vrf_paid records partial coverage"
+    );
+}
+
+const ERR_INVALID_RANDOMNESS_ACCOUNT: u32 = 6010;
+
+/// D-066 / HIGH-1 mitigation: a non-Switchboard randomness account is
+/// rejected at commit time so a griefer can't lock the pool in `AwaitingVrf`
+/// bound to a garbage account.
+#[test]
+fn commit_draw_with_uninitialized_randomness_account_fails() {
+    let (mut svm, _, pool) = svm_with_weekly_pool_open();
+    let buyer = fresh_funded_buyer(&mut svm, 2_000_000_000);
+    buy(&mut svm, pool, 0, &buyer, 100).expect("buy 100");
+    fast_forward_past_close(&mut svm);
+
+    let caller = fresh_funded_buyer(&mut svm, 1_000_000_000);
+    // No mock — randomness_pk is a fresh pubkey with no account behind it.
+    let randomness_pk = Pubkey::new_unique();
+
+    let result = commit(&mut svm, pool, randomness_pk, &caller);
+    assert!(
+        fails_with_anchor_error(result, ERR_INVALID_RANDOMNESS_ACCOUNT),
+        "expected InvalidRandomnessAccount (code {}) for an uninitialized account",
+        ERR_INVALID_RANDOMNESS_ACCOUNT,
+    );
+
+    // Pool must NOT have transitioned — griefer attack is mitigated.
+    let p = read_pool(&svm, pool);
+    assert_eq!(
+        p.state,
+        PoolState::Open,
+        "pool stayed Open after rejected commit"
+    );
+    assert_eq!(p.vrf_request, None, "no randomness account bound");
+}
+
+/// D-066 / HIGH-1: an account with the right discriminator but wrong length
+/// (e.g. someone pre-allocated a small account at the same address) also
+/// rejected.
+#[test]
+fn commit_draw_with_short_randomness_account_fails() {
+    use solana_account::Account;
+    let (mut svm, _, pool) = svm_with_weekly_pool_open();
+    let buyer = fresh_funded_buyer(&mut svm, 2_000_000_000);
+    buy(&mut svm, pool, 0, &buyer, 100).expect("buy 100");
+    fast_forward_past_close(&mut svm);
+
+    let caller = fresh_funded_buyer(&mut svm, 1_000_000_000);
+    let randomness_pk = Pubkey::new_unique();
+    // Plant an account with the right discriminator but only 16 bytes (≪ 408).
+    let mut data = vec![0u8; 16];
+    data[..8].copy_from_slice(&[10, 66, 229, 135, 220, 239, 217, 114]);
+    svm.set_account(
+        randomness_pk,
+        Account {
+            lamports: 1_000_000,
+            data,
+            owner: Pubkey::new_unique(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    )
+    .unwrap();
+
+    let result = commit(&mut svm, pool, randomness_pk, &caller);
+    assert!(
+        fails_with_anchor_error(result, ERR_INVALID_RANDOMNESS_ACCOUNT),
+        "expected InvalidRandomnessAccount (code {}) for a too-short account",
+        ERR_INVALID_RANDOMNESS_ACCOUNT,
     );
 }

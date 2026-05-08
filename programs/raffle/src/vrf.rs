@@ -36,6 +36,27 @@ const REVEAL_SLOT_OFFSET: usize = 144;
 const VALUE_OFFSET: usize = 152;
 const VALUE_LEN: usize = 32;
 
+/// Validates that an account is a Switchboard `RandomnessAccountData` of the
+/// expected length and discriminator. Called from `commit_draw_*` BEFORE
+/// binding the pool to it (D-066) so a griefer can't lock a pool in
+/// `AwaitingVrf` by passing a garbage account. Without this check, settle
+/// would reject the same account at reveal time but the pool's state would
+/// already be `AwaitingVrf`, requiring `retry_draw_*` to recover (and for
+/// private pools, where retry doesn't exist, the pot would be permanently
+/// locked).
+pub fn validate_randomness_account(randomness_account: &AccountInfo) -> Result<()> {
+    let data = randomness_account.try_borrow_data()?;
+    require!(
+        data.len() >= SB_RANDOMNESS_DATA_LEN,
+        ErrorCode::InvalidRandomnessAccount
+    );
+    require!(
+        data[..8] == SB_RANDOMNESS_DISCRIMINATOR,
+        ErrorCode::InvalidRandomnessAccount
+    );
+    Ok(())
+}
+
 /// Returns the 32-byte random `value` from the account if and only if it has
 /// been revealed at the current slot. Mirrors
 /// `switchboard_on_demand::RandomnessAccountData::get_value(clock.slot)`'s

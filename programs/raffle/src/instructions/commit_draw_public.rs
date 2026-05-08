@@ -3,6 +3,7 @@ use anchor_lang::prelude::*;
 use crate::constants::*;
 use crate::error::ErrorCode;
 use crate::state::{PoolState, PublicPool};
+use crate::vrf;
 
 #[derive(Accounts)]
 #[instruction(pool_type: u8, round: u64)]
@@ -44,6 +45,19 @@ pub fn handler(ctx: Context<CommitDrawPublic>, _pool_type: u8, _round: u64) -> R
         now >= ctx.accounts.pool.close_time,
         ErrorCode::PoolNotClosed,
     );
+
+    // D-066 (review-2026-05-08, HIGH-1): validate the randomness account is a
+    // real Switchboard `RandomnessAccountData` BEFORE binding the pool to it.
+    // Without this, a griefer could lock the pool in AwaitingVrf with a
+    // garbage account; settle would reject at reveal time but the pool would
+    // need `retry_draw_public` to recover. For zero-ticket short-circuit
+    // (below) the account is unused, so we only validate when we actually
+    // bind. Single read; the borrow is released before the bind.
+    if ctx.accounts.pool.total_tickets > 0 {
+        vrf::validate_randomness_account(
+            &ctx.accounts.randomness_account.to_account_info(),
+        )?;
+    }
 
     // Spec line 105: "If a public pool has zero tickets at close, skip VRF,
     // no payout, just open next round." We mark the round Resolved and let
