@@ -22,6 +22,14 @@ test-ledger
 *.log
 .DS_Store
 
+# cargo-llvm-cov: keep coverage/SUMMARY.md, drop the rendered HTML drilldown.
+coverage/html/
+coverage/lcov.info
+*.profraw
+
+# proptest regressions are reproduction-only; CI re-discovers via random seed.
+**/*.proptest-regressions
+
 # Editor / agent session state
 .claude/
 .vscode/

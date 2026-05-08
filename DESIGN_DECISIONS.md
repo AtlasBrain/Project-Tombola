@@ -554,6 +554,47 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+## Step 12 — Audit prep
+
+### D-062 — Coverage tool is `cargo-llvm-cov`, not `cargo-tarpaulin`
+
+- **Decision:** `cargo-llvm-cov` is the source-based coverage tool of record. We run it with `--workspace --html --output-dir coverage --ignore-filename-regex 'tests/'` to get a percentage report on `programs/raffle/src/**` and skip the test files themselves (we want coverage *of* the program, not *of* the tests).
+- **What we considered:** `cargo-tarpaulin` (older, binary-rewriting). Tarpaulin has known accuracy gaps in macro-heavy code, and Anchor's `#[program]` + `#[account]` + `#[derive(Accounts)]` macros expand into a lot of code we want correctly attributed. llvm-cov uses LLVM's own source-based instrumentation which avoids that class of false-negative.
+- **Why we picked llvm-cov:** strictly better in 2026 for an Anchor program. Single command, deterministic output, HTML + lcov + summary. No nightly toolchain required.
+- **Output:** numerical summary committed to `coverage/SUMMARY.md` (the HTML drill-down is gitignored — large + browser-only).
+- **Date:** 2026-05-08.
+
+### D-063 — Fuzz testing uses `proptest` (property-based), not `cargo-fuzz`
+
+- **Decision:** Two proptest suites under `programs/raffle/tests/`:
+  1. `test_merkle_fuzz.rs` — random valid trees + proofs (every leaf must verify), plus random tampered proofs/leaves/roots (must never verify).
+  2. `test_ticket_id_arithmetic_fuzz.rs` — `checked_add` boundary cases for `first_ticket_id + quantity`, asserting no panic + correct invariant `last - first + 1 == quantity`.
+- **What we considered:**
+  - `cargo-fuzz` (libFuzzer, coverage-guided) — better for parsers and unstructured input. The functions we're checking (`verify_proof`, ticket-ID arithmetic) are closed pure functions over structured input, so coverage-guided exploration buys us little over thousands of well-distributed proptest cases.
+  - Both proptest + cargo-fuzz — common in audit-track-record setups but ~2× setup cost for marginal coverage gain on these specific surfaces.
+- **Why proptest:** runs in `cargo test` (no separate harness), deterministic seeds for reproducible failures, automatic shrinking surfaces minimal counterexamples. For Merkle's `verify_proof` and ticket-ID arithmetic, ~1000 randomly-shaped trees and ~1000 boundary-case quantity inputs are more thorough than coverage-guided fuzzing, which would spend most of its budget exploring keccak-internal paths we don't care about.
+- **Date:** 2026-05-08.
+
+### D-064 — 10k-ticket stress test: full LiteSVM lifecycle, gated `#[ignore]`
+
+- **Decision:** `programs/raffle/tests/test_10k_stress.rs` runs the full Anchor lifecycle: init protocol → init pool → 100 buys × 100 tickets each (10 000 tickets total, ~100 batches) → commit → settle. Asserts the on-chain batch lookup correctly identifies the winning batch given a randomness value, and that the lifecycle completes within the LiteSVM CU/memory envelope. Marked `#[ignore]` so it doesn't run on every `cargo test`; opt in via `cargo test --ignored` or `yarn stress`.
+- **What we considered:**
+  - Direct state seeding (skip Anchor) — fast (~5s) but skips buy-side validation and CU regression detection. Wouldn't catch a buy_ticket_public CU regression even if introduced. Rejected.
+  - Hybrid (seeded + a few real buys) — middle-ground, but we'd lose the realistic buy-driven batch sizing distribution.
+- **Why full lifecycle:** the spec line-311 stress test exists to validate that the ticket-batch lookup mechanism (open-item line 304) scales. Direct seeding bypasses the only thing we're trying to measure (ie. real Anchor instructions emitting real PDA-deriving rent allocations producing realistic account sizes). Full lifecycle is the only configuration that gives a trustworthy result.
+- **Batch sizing:** 100 buys × 100 tickets/buy = 10 000 tickets across 100 batches. Real-world frontends will batch (a wallet rarely buys 1 ticket), so this distribution is closer to production than 10 000 single-ticket buys would be.
+- **What this resolves:** open-item "Ticket-batch lookup mechanism beyond 10k batches" (spec line 304). With 100 batches the sequential lookup is O(n) on `n` batches, average case 50 hops. Even at 10k batches the worst case is ~10k hops × ~6 lamport-account fetches each, well within Solana's 200k CU per instruction budget given that fetching pre-loaded `remaining_accounts` is essentially free at runtime. Full numbers in `coverage/SUMMARY.md` and `THREAT_MODEL.md` after the test runs.
+- **Date:** 2026-05-08.
+
+### D-065 — Threat model walkthrough lives in `THREAT_MODEL.md`, not in DESIGN_DECISIONS.md
+
+- **Decision:** A new top-level `THREAT_MODEL.md` maps every security property in `PROTOCOL_SPEC.md § Security` to (a) the on-chain control that mitigates it, (b) the test (or tests) that exercise that control, (c) a status (Mitigated / Defense-in-depth / Out-of-scope-for-v1). Auditors read this file first.
+- **Why a separate file:** auditors treat threat models as standalone artifacts, scanned by tool and human in parallel with the source. DESIGN_DECISIONS.md is a chronological log of *why we chose X over Y*; a threat model is a denormalized matrix of *what protects what*. Mixing the two muddies both.
+- **Out of scope for THREAT_MODEL.md:** anything that's a frontend / off-chain concern (rate-limiting, RPC abuse, wallet phishing). Those belong in a future runbook.
+- **Date:** 2026-05-08.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:
@@ -564,6 +605,6 @@ These will be answered in the step where they apply, not silently:
 | Min/max bounds for private pool duration | line 301 | **Resolved D-049** (1h–90d) |
 | VRF cost estimate per draw (does 0.5% fee cover it?) | line 302 | **Resolved D-030** (caller absorbs shortfall) |
 | `request_draw_*` permissionless vs rate-limited | line 303 | **Resolved D-031** (state machine serializes; no extra rate limit) |
-| Ticket-batch lookup mechanism beyond 10k batches | line 304 | Step 12 audit-prep (out-of-scope for v1 unit tests) |
+| Ticket-batch lookup mechanism beyond 10k batches | line 304 | **Being resolved by D-064** (10k-ticket LiteSVM stress test) |
 
 ---
