@@ -124,6 +124,8 @@ fn full_public_pool_lifecycle_completes_two_rounds() {
                 counter: counter_pda(pool_type),
                 pool: round1_pool,
                 payer: deployer.pubkey(),
+                program: PROGRAM_ID,
+                program_data: programdata_address(&PROGRAM_ID),
                 system_program: SYSTEM_PROGRAM_ID,
             }
             .to_account_metas(None),
@@ -324,7 +326,11 @@ fn full_public_pool_lifecycle_completes_two_rounds() {
     let r2 = read_pool(&svm, round2_pool);
     assert_eq!(r2.state, PoolState::Open);
     assert_eq!(r2.round_number, 2);
-    assert_eq!(r2.close_time, round1_close + DURATION_WEEKLY);
+    // D-071 / MEDIUM-4: catch-up reopen. The test fast-forwarded clock to
+    // round1_close + 60 before reopening, so the new close is `now +
+    // DURATION_WEEKLY` (the snap-forward branch), not `prev.close + duration`.
+    let now_at_reopen = TEST_CLOCK_UNIX + 7 * 86_400 + 60;
+    assert_eq!(r2.close_time, now_at_reopen + DURATION_WEEKLY);
     assert_eq!(r2.total_tickets, 0);
     assert_eq!(r2.total_pot, 0);
 

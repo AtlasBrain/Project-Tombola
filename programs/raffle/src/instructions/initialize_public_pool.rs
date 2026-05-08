@@ -25,10 +25,27 @@ pub struct InitializePublicPool<'info> {
     )]
     pub pool: Account<'info, PublicPool>,
 
-    /// Permissionless — anyone can pay rent to bootstrap a public pool type.
-    /// Spec § Security: no admin keys with pool-mutation power.
+    /// Must be the program's upgrade authority (D-069 / MEDIUM-1 mitigation).
+    /// Without this restriction, anyone could frontrun the deploy script with
+    /// `first_close_time = now + 1`, bricking the pool_type slot for the
+    /// legitimate launch (the per-pool-type counter is `init`-only). The spec
+    /// § Security clause "no authority/admin keys with pool-mutation power"
+    /// is about ONGOING pool mutation; one-time bootstrap is separate.
     #[account(mut)]
     pub payer: Signer<'info>,
+
+    /// The Raffle program's own account, used to derive its programdata
+    /// address and verify it matches `program_data` below.
+    pub program: Program<'info, crate::program::Raffle>,
+
+    /// The BPF-Upgradeable-Loader-owned ProgramData account. We constrain
+    /// that its `upgrade_authority_address` equals `payer.key()`. Same
+    /// pattern as `initialize_protocol`.
+    #[account(
+        constraint = program.programdata_address()? == Some(program_data.key()) @ ErrorCode::Unauthorized,
+        constraint = program_data.upgrade_authority_address == Some(payer.key()) @ ErrorCode::Unauthorized,
+    )]
+    pub program_data: Account<'info, ProgramData>,
 
     pub system_program: Program<'info, System>,
 }

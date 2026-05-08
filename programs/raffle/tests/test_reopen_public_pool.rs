@@ -86,10 +86,15 @@ fn read_counter(svm: &litesvm::LiteSVM, pool_type: u8) -> raffle::PoolTypeCounte
 fn reopen_weekly_after_resolution_creates_round_two_with_correct_close_time() {
     let (mut svm, payer, round1_pool) = svm_with_resolved_round_one();
 
-    // Snapshot the previous round's close_time before reopen so we can
-    // assert round 2's close_time is exactly round1.close + DURATION_WEEKLY.
+    // D-071 / MEDIUM-4: reopen now uses `max(prev.close + duration, now +
+    // duration)` to handle catch-up after operator delay. So `r2.close_time`
+    // is the larger of the two. In this test, the helper fast-forwards just
+    // past close, so `now + duration` wins.
     let r1 = read_pool(&svm, round1_pool);
-    let expected_close = r1.close_time + DURATION_WEEKLY;
+    let now = svm
+        .get_sysvar::<anchor_lang::solana_program::clock::Clock>()
+        .unix_timestamp;
+    let expected_close = (r1.close_time + DURATION_WEEKLY).max(now + DURATION_WEEKLY);
 
     reopen(&mut svm, 0, 1, &payer).expect("reopen weekly round 1");
 
@@ -104,7 +109,7 @@ fn reopen_weekly_after_resolution_creates_round_two_with_correct_close_time() {
     assert_eq!(r2.state, PoolState::Open, "fresh round opens in Open state");
     assert_eq!(
         r2.close_time, expected_close,
-        "round 2 close_time = round 1 close_time + DURATION_WEEKLY"
+        "round 2 close_time = max(prev.close + DURATION, now + DURATION)"
     );
     assert_eq!(r2.ticket_price, TICKET_PRICE_LAMPORTS);
     assert_eq!(r2.total_tickets, 0, "fresh round has no tickets");
@@ -167,6 +172,8 @@ fn reopening_weekly_does_not_touch_a_separately_initialized_biweekly_counter() {
         counter: counter_pda(1),
         pool: pool_pda(1, 1),
         payer: payer.pubkey(),
+        program: PROGRAM_ID,
+        program_data: programdata_address(&PROGRAM_ID),
         system_program: SYSTEM_PROGRAM_ID,
     };
     let ix = Instruction {

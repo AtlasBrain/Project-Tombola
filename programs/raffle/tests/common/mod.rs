@@ -155,10 +155,14 @@ pub fn svm_with_weekly_pool_open() -> (LiteSVM, Keypair, Pubkey) {
     let pool_type: u8 = 0;
     let close_time = TEST_CLOCK_UNIX + 7 * 86_400;
 
+    // D-069 / MEDIUM-1: payer must be the upgrade authority. Helper installs
+    // the test deployer as upgrade authority via patch_upgrade_authority.
     let accounts = InitPoolAccounts {
         counter: counter_pda(pool_type),
         pool: pool_pda(pool_type, 1),
         payer: payer.pubkey(),
+        program: PROGRAM_ID,
+        program_data: programdata_address(&PROGRAM_ID),
         system_program: SYSTEM_PROGRAM_ID,
     };
     let ix = Instruction {
@@ -464,10 +468,13 @@ pub fn setup_committed_pool(buyer_quantities: &[u64]) -> CommittedPoolSetup {
     // ---- initialize_public_pool: weekly, round 1 ----
     let pool_type: u8 = 0;
     let close_time = TEST_CLOCK_UNIX + 7 * 86_400;
+    // D-069: pool init now requires upgrade authority. Same pattern as init_protocol.
     let init_pool_accs = InitPoolAccs {
         counter: counter_pda(pool_type),
         pool: pool_pda(pool_type, 1),
         payer: deployer.pubkey(),
+        program: PROGRAM_ID,
+        program_data: programdata_address(&PROGRAM_ID),
         system_program: SYSTEM_PROGRAM_ID,
     };
     let ix = Instruction {

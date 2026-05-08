@@ -110,6 +110,8 @@ fn ten_thousand_batches_resolve_correctly() {
                 counter: counter_pda(pool_type),
                 pool,
                 payer: deployer.pubkey(),
+                program: PROGRAM_ID,
+                program_data: programdata_address(&PROGRAM_ID),
                 system_program: SYSTEM_PROGRAM_ID,
             }
             .to_account_metas(None),

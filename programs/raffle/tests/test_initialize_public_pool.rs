@@ -59,10 +59,15 @@ fn build_initialize_public_pool_ix(
     pool_type: u8,
     first_close_time: i64,
 ) -> Instruction {
+    // D-069 / MEDIUM-1: pool init requires upgrade authority. The test helper
+    // installs the payer as the program's upgrade authority via
+    // `svm_with_upgrade_authority`, so passing the payer is correct.
     let accounts = InitializePublicPoolAccounts {
         counter: counter_pda(pool_type),
         pool: pool_pda(pool_type, 1),
         payer: payer.pubkey(),
+        program: PROGRAM_ID,
+        program_data: programdata_address(&PROGRAM_ID),
         system_program: solana_pubkey::pubkey!("11111111111111111111111111111111"),
     };
     Instruction {

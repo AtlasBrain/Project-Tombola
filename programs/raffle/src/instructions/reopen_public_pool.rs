@@ -23,7 +23,13 @@ pub struct ReopenPublicPool<'info> {
     pub previous_pool: Account<'info, PublicPool>,
 
     /// The new round's PDA. Round number = counter.current_round + 1 at
-    /// instruction-entry time.
+    /// instruction-entry time. We use `saturating_add` here (D-070 / MEDIUM-3)
+    /// instead of `checked_add(...).expect("...")`: at u64::MAX, saturating
+    /// keeps the same value which derives the SAME PDA as round N, so
+    /// Anchor's `init` constraint correctly rejects with
+    /// "account already in use" rather than the prior `expect` panicking
+    /// with a generic program failure. The handler-body `checked_add(1)?`
+    /// at line 68-73 still propagates `Overflow` as a typed error.
     #[account(
         init,
         payer = payer,
@@ -31,7 +37,7 @@ pub struct ReopenPublicPool<'info> {
         seeds = [
             PUBLIC_POOL_SEED,
             &[pool_type],
-            &counter.current_round.checked_add(1).expect("round overflow").to_le_bytes()
+            &counter.current_round.saturating_add(1).to_le_bytes()
         ],
         bump,
     )]
@@ -59,12 +65,20 @@ pub fn handler(ctx: Context<ReopenPublicPool>, pool_type: u8) -> Result<()> {
     };
 
     let now = Clock::get()?.unix_timestamp;
-    let new_close = ctx
+    // D-071 / MEDIUM-4: catch-up reopen. If the previous round closed long
+    // ago (operator delay, paused frontend, etc.), `previous.close_time +
+    // duration` could be in the past — the new round would auto-resolve
+    // empty, requiring an immediate commit-then-reopen by hand. Snap forward
+    // to `now + duration` when caught up, preserving the cadence going
+    // forward.
+    let cadence_close = ctx
         .accounts
         .previous_pool
         .close_time
         .checked_add(duration)
         .ok_or(ErrorCode::Overflow)?;
+    let safety_close = now.checked_add(duration).ok_or(ErrorCode::Overflow)?;
+    let new_close = cadence_close.max(safety_close);
     let new_round = ctx
         .accounts
         .counter
