@@ -68,6 +68,20 @@ pub fn handler(ctx: Context<SettleDrawPublic>, _pool_type: u8, _round: u64) -> R
         ErrorCode::RandomnessAccountMismatch
     );
 
+    // ---- Gate: seed_slot must be FRESHER than this commit (HIGH-2 / D-067) ----
+    // Without this check, a caller who controls a randomness account whose
+    // value is already known (e.g. revealed in a prior round) could re-bind it
+    // at commit and time settle to that account's prior reveal_slot — a
+    // winner-grinding attack. Switchboard's `commitIx` advances seed_slot
+    // every time it's called, so a freshly-committed randomness account
+    // always has `seed_slot > pool.commit_slot`.
+    let seed_slot =
+        vrf::read_seed_slot(&ctx.accounts.randomness_account.to_account_info())?;
+    require!(
+        seed_slot > ctx.accounts.pool.commit_slot,
+        ErrorCode::RandomnessStale,
+    );
+
     // ---- Read random value (fails RandomnessNotReady if clock != reveal_slot) ----
     let value = vrf::read_revealed_value(
         &ctx.accounts.randomness_account.to_account_info(),

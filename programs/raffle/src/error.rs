@@ -61,4 +61,10 @@ pub enum ErrorCode {
     // ----- step 10 -----
     #[msg("close_empty_private_pool requires total_tickets == 0")]
     NonEmptyPool, // 6022
+
+    // ----- ultrareview / step 12 -----
+    #[msg("Randomness account's seed_slot was set before this pool's commit_slot — stale randomness")]
+    RandomnessStale, // 6023
+    #[msg("Provided creator account does not match the pool's creator")]
+    CreatorMismatch, // 6024
 }

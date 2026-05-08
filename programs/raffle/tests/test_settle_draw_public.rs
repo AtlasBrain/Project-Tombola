@@ -32,6 +32,7 @@ use {
 const ERR_WRONG_WINNING_BATCH: u32 = 6012;
 const ERR_RANDOMNESS_NOT_READY: u32 = 6011;
 const ERR_RANDOMNESS_MISMATCH: u32 = 6009;
+const ERR_RANDOMNESS_STALE: u32 = 6023;
 
 fn fails_with_anchor_error(result: litesvm::types::TransactionResult, expected_code: u32) -> bool {
     match result {
@@ -95,7 +96,7 @@ fn settle_draw_happy_path_pays_winner_995_and_treasury_05_minus_vrf() {
     mock_switchboard_randomness(
         &mut setup.svm,
         setup.randomness_pk,
-        setup.commit_slot,
+        setup.commit_slot + 1,
         reveal_slot,
         0, // value_seed = 0 → winner_id = 0
     );
@@ -163,7 +164,7 @@ fn settle_with_wrong_winning_batch_fails() {
     mock_switchboard_randomness(
         &mut setup.svm,
         setup.randomness_pk,
-        setup.commit_slot,
+        setup.commit_slot + 1,
         reveal_slot,
         0,
     );
@@ -197,7 +198,7 @@ fn settle_before_randomness_ready_fails() {
     mock_switchboard_randomness(
         &mut setup.svm,
         setup.randomness_pk,
-        setup.commit_slot,
+        setup.commit_slot + 1,
         setup.commit_slot + 5,
         0,
     );
@@ -230,7 +231,7 @@ fn settle_with_wrong_randomness_account_fails() {
     mock_switchboard_randomness(
         &mut setup.svm,
         setup.randomness_pk,
-        setup.commit_slot,
+        setup.commit_slot + 1,
         reveal_slot,
         0,
     );
@@ -262,4 +263,48 @@ fn settle_with_wrong_randomness_account_fails() {
         "expected RandomnessAccountMismatch (code {}) when randomness != committed",
         ERR_RANDOMNESS_MISMATCH,
     );
+}
+
+/// D-067 / HIGH-2 mitigation: a randomness account whose `seed_slot` was set
+/// at-or-before this pool's `commit_slot` is rejected as stale. Without this
+/// check, an attacker who pre-revealed a Switchboard account in a prior round
+/// could re-bind it via `commit_draw_public` and time settle to its prior
+/// reveal_slot to grind a winner of their choosing.
+#[test]
+fn settle_with_stale_seed_slot_fails() {
+    let mut setup = setup_committed_pool(&[50, 50]);
+    let reveal_slot = setup.commit_slot + 1;
+    // seed_slot == commit_slot is stale (the check is strict `>`). This
+    // simulates an attacker who bound a randomness account whose seed_slot
+    // was already set BEFORE our commit ran.
+    mock_switchboard_randomness(
+        &mut setup.svm,
+        setup.randomness_pk,
+        setup.commit_slot,
+        reveal_slot,
+        0,
+    );
+    set_test_slot(&mut setup.svm, reveal_slot);
+
+    let alice_pubkey = setup.buyers[0].pubkey();
+    let alice_batch = setup.batch_for(0, &[50, 50]);
+    let caller = fresh_funded_buyer(&mut setup.svm, 100_000_000);
+    let result = settle(
+        &mut setup.svm,
+        setup.pool,
+        alice_batch,
+        alice_pubkey,
+        setup.treasury,
+        setup.randomness_pk,
+        &caller,
+    );
+    assert!(
+        fails_with_anchor_error(result, ERR_RANDOMNESS_STALE),
+        "expected RandomnessStale (code {}) when seed_slot <= commit_slot",
+        ERR_RANDOMNESS_STALE,
+    );
+
+    // Pool stays in AwaitingVrf — settle didn't transition it.
+    let p = read_pool(&setup.svm, setup.pool);
+    assert_eq!(p.state, PoolState::AwaitingVrf);
 }

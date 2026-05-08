@@ -238,11 +238,11 @@ fn full_public_pool_lifecycle_completes_two_rounds() {
     // 6. mock Switchboard randomness — value=42 → winner_id = 42 % 100 = 42
     //    Bob's range [30..=99] contains 42, so Bob wins.
     // ====================================================================
-    let reveal_slot = r1_committed.commit_slot + 1;
+    let reveal_slot = r1_committed.commit_slot + 2;
     mock_switchboard_randomness(
         &mut svm,
         randomness_pk,
-        r1_committed.commit_slot,
+        r1_committed.commit_slot + 1,
         reveal_slot,
         42,
     );

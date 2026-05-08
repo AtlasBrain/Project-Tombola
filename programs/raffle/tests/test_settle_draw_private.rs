@@ -228,7 +228,7 @@ fn settle_draw_private_three_way_split_winner_treasury_creator() {
     mock_switchboard_randomness(
         &mut setup.svm,
         setup.randomness_pk,
-        setup.commit_slot,
+        setup.commit_slot + 1,
         reveal_slot,
         2,
     );
@@ -304,7 +304,7 @@ fn settle_draw_private_with_wrong_winning_batch_fails() {
     mock_switchboard_randomness(
         &mut setup.svm,
         setup.randomness_pk,
-        setup.commit_slot,
+        setup.commit_slot + 1,
         reveal_slot,
         2,
     );
@@ -436,8 +436,8 @@ fn settle_draw_private_with_zero_creator_fee_pays_only_winner_and_treasury() {
     };
 
     // mock + slot
-    let reveal_slot = p.commit_slot + 1;
-    mock_switchboard_randomness(&mut svm, randomness_pk, p.commit_slot, reveal_slot, 0);
+    let reveal_slot = p.commit_slot + 2;
+    mock_switchboard_randomness(&mut svm, randomness_pk, p.commit_slot + 1, reveal_slot, 0);
     set_test_slot(&mut svm, reveal_slot);
 
     let creator_before = svm.get_balance(&creator.pubkey()).unwrap();

@@ -200,8 +200,8 @@ fn full_private_pool_whitelist_lifecycle_pays_three_ways() {
     let commit_slot = p_committed.commit_slot;
 
     // 7. mock VRF — value=8 → winner_id = 8 % 10 = 8 → bob's batch [3..=9] wins
-    let reveal_slot = commit_slot + 1;
-    mock_switchboard_randomness(&mut svm, randomness_pk, commit_slot, reveal_slot, 8);
+    let reveal_slot = commit_slot + 2;
+    mock_switchboard_randomness(&mut svm, randomness_pk, commit_slot + 1, reveal_slot, 8);
     set_test_slot(&mut svm, reveal_slot);
 
     // 8. settle_draw_private — 3-way payout

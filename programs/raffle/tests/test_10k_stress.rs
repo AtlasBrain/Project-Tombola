@@ -207,11 +207,11 @@ fn ten_thousand_batches_resolve_correctly() {
     //         batch population so settle has to verify a high-index batch
     //         (stresses the off-chain "find the right batch" client task).
     let winner_id: u64 = N_BATCHES - 1; // batch #9999, the very last batch
-    let reveal_slot = committed.commit_slot + 1;
+    let reveal_slot = committed.commit_slot + 2;
     mock_switchboard_randomness(
         &mut svm,
         randomness_pk,
-        committed.commit_slot,
+        committed.commit_slot + 1,
         reveal_slot,
         winner_id, // value % N_BATCHES = N_BATCHES - 1
     );
