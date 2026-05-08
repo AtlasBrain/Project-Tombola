@@ -1,7 +1,12 @@
 # Session Handoff — Project Tombola (Solana Raffle Protocol)
 
-**Last updated:** 2026-05-08, end of step 12.
+**Last updated:** 2026-05-08, post-PR shipping.
 **Read this file first when resuming.** Then read `PROTOCOL_SPEC.md` (source of truth), `THREAT_MODEL.md` (audit-facing matrix), and skim `DESIGN_DECISIONS.md` (D-001 through D-065).
+
+**PR open:** https://github.com/AtlasBrain/Project-Tombola/pull/1 — *Tombola raffle protocol — audit-ready (build steps 1–12)*. The 12-step build is shipped to GitHub and ready for external audit engagement.
+
+**Devnet smoke test status: DEFERRED (blocked on devnet SOL, not on code).**
+The codebase is fully wired for `RAFFLE_DEVNET_SMOKE=1 yarn test:smoke`. The smoke run was attempted on 2026-05-08 but blocked by exhausted public faucet quotas + a fresh wallet that doesn't yet meet anti-abuse heuristics on QuickNode/Helius. The test gates **mainnet** only, not audit engagement. Resume once devnet SOL is available — see `## Resuming the devnet smoke test` below.
 
 ---
 
@@ -116,7 +121,64 @@ The codebase is feature-complete. Before mainnet launch, the team needs to:
 
 ## Suggested first message in the next session
 
-> The 12-step build is done; codebase is audit-ready. I want to either (a) run the devnet smoke test to validate the Switchboard byte-offset assumption, (b) ship the PR for audit engagement, or (c) start the frontend. What's the priority?
+> PR is open at https://github.com/AtlasBrain/Project-Tombola/pull/1; smoke test is deferred. Want to either (a) retry the devnet smoke test (need ~2 SOL of devnet SOL), (b) start the frontend in a separate repo, or (c) something else?
+
+---
+
+## Resuming the devnet smoke test
+
+**Why it was deferred (2026-05-08):** public devnet faucets are heavily rate-limited; the burner wallet `EaALFp4ZsPrP23UoSwmHzMdTM1Yc7pVyS1FfrSUFpLBt` couldn't acquire ~2 SOL within the session. The codebase is unaffected — the test is wired correctly; only the on-chain prerequisites are missing.
+
+**State preserved between sessions:**
+- Devnet keypair at `~/.config/solana/id.json` → address `EaALFp4ZsPrP23UoSwmHzMdTM1Yc7pVyS1FfrSUFpLBt`. Free; reuse or replace at will.
+- `solana config` reset to mainnet-beta (so future un-related solana CLI calls don't surprise-spend devnet keypair fees).
+- Helius API key recorded in chat for the next session: `264e024a-5cda-44c8-8e11-d028c250a3e1` — daily quota likely refreshed by 24h after the initial attempts.
+
+**Resume steps (when ~2 SOL of devnet SOL is available):**
+
+```bash
+# 0. Switch CLI back to devnet for the duration of the test
+solana config set --url devnet
+
+# 1. Confirm balance (need ~2 SOL)
+solana balance
+
+# 2. Deploy the program non-upgradeable (saves ~1.6 SOL vs upgradeable)
+cd "/Users/marwanchahboun/Desktop/Project Tombola/.claude/worktrees/hungry-poincare-cd2701"
+NO_DNA=1 anchor build  # if not already built
+solana program deploy --final target/deploy/raffle.so
+
+# 3. Initialize protocol — treasury can be the deployer for devnet, vrf_oracle is the Switchboard On-Demand devnet queue
+RAFFLE_TREASURY=$(solana-keygen pubkey ~/.config/solana/id.json) \
+RAFFLE_VRF_ORACLE=EYiAmGSdsQTuCw413V5BzaruWuCCSDgTPtBGvLkXHbe7 \
+yarn deploy:devnet
+
+# 4. Initialize the test pool (Weekly = pool_type 0) with close_time = now + 90 seconds.
+#    The day-0 launch script (`yarn init:devnet`) uses real cadences (days/weeks);
+#    for a smoke run we need a near-future close. Quickest path is a small inline tsx:
+NOW=$(date +%s); CLOSE=$((NOW + 90))
+RAFFLE_KEYPAIR=~/.config/solana/id.json \
+RAFFLE_TEST_CLOSE_TIME=$CLOSE \
+tsx -e "
+  import { createSolanaRpc, createSolanaRpcSubscriptions, devnet, /* … kit imports */ } from '@solana/kit';
+  import { RaffleClient, PoolType } from './sdk/src/index.js';
+  // (or just open a 5th pool slot — but MAX_POOL_TYPE is 3, so reuse pool_type=0)
+  // initialize_public_pool(pool_type=0, first_close_time=CLOSE)
+"
+# Easier: write a one-shot scripts/init_test_pool.ts that mirrors init_public_pools.ts
+# but takes a single pool_type + close_time from env. ~30 LoC.
+
+# 5. Wait for buy + close + commit window, then run the smoke test
+RAFFLE_KEYPAIR=~/.config/solana/id.json \
+RAFFLE_TEST_POOL_TYPE=0 \
+RAFFLE_TEST_ROUND=1 \
+RAFFLE_DEVNET_SMOKE=1 \
+yarn test:smoke
+```
+
+The test runs in roughly `(close_time - now) + ~30s` for the full lifecycle. With a 90s close, total ≈ 2 minutes. Asserts pass = D-035 byte-offset assumption is validated against a real Switchboard reveal.
+
+If you want this fully automated (including the test-pool init script), open a follow-up issue or ask me in a new session to add `scripts/init_test_pool.ts` + a `yarn test:smoke:full` script that bundles all of step 4 into one command.
 
 ---
 
