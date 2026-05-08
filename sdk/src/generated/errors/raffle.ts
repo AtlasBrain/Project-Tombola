@@ -60,9 +60,14 @@ export const RAFFLE_ERROR__INVALID_MERKLE_PROOF = 0x1784; // 6020
 export const RAFFLE_ERROR__WRONG_ACCESS_MODE = 0x1785; // 6021
 /** NonEmptyPool: close_empty_private_pool requires total_tickets == 0 */
 export const RAFFLE_ERROR__NON_EMPTY_POOL = 0x1786; // 6022
+/** RandomnessStale: Randomness account's seed_slot was set before this pool's commit_slot — stale randomness */
+export const RAFFLE_ERROR__RANDOMNESS_STALE = 0x1787; // 6023
+/** CreatorMismatch: Provided creator account does not match the pool's creator */
+export const RAFFLE_ERROR__CREATOR_MISMATCH = 0x1788; // 6024
 
 export type RaffleError =
   | typeof RAFFLE_ERROR__CREATOR_FEE_TOO_HIGH
+  | typeof RAFFLE_ERROR__CREATOR_MISMATCH
   | typeof RAFFLE_ERROR__DURATION_TOO_LONG
   | typeof RAFFLE_ERROR__DURATION_TOO_SHORT
   | typeof RAFFLE_ERROR__INVALID_CLOSE_TIME
@@ -79,6 +84,7 @@ export type RaffleError =
   | typeof RAFFLE_ERROR__PREVIOUS_ROUND_NOT_RESOLVED
   | typeof RAFFLE_ERROR__RANDOMNESS_ACCOUNT_MISMATCH
   | typeof RAFFLE_ERROR__RANDOMNESS_NOT_READY
+  | typeof RAFFLE_ERROR__RANDOMNESS_STALE
   | typeof RAFFLE_ERROR__RETRY_NOT_ELAPSED
   | typeof RAFFLE_ERROR__TREASURY_MISMATCH
   | typeof RAFFLE_ERROR__UNAUTHORIZED
@@ -90,6 +96,7 @@ let raffleErrorMessages: Record<RaffleError, string> | undefined;
 if (process.env["NODE_ENV"] !== "production") {
   raffleErrorMessages = {
     [RAFFLE_ERROR__CREATOR_FEE_TOO_HIGH]: `Creator fee exceeds the protocol cap (500 bps = 5%)`,
+    [RAFFLE_ERROR__CREATOR_MISMATCH]: `Provided creator account does not match the pool's creator`,
     [RAFFLE_ERROR__DURATION_TOO_LONG]: `Private pool duration exceeds the maximum (90 days)`,
     [RAFFLE_ERROR__DURATION_TOO_SHORT]: `Private pool duration is below the minimum (1 hour)`,
     [RAFFLE_ERROR__INVALID_CLOSE_TIME]: `Close time must be strictly in the future`,
@@ -106,6 +113,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [RAFFLE_ERROR__PREVIOUS_ROUND_NOT_RESOLVED]: `Previous round must be in Resolved state before reopen`,
     [RAFFLE_ERROR__RANDOMNESS_ACCOUNT_MISMATCH]: `Provided randomness account does not match the one stored at commit time`,
     [RAFFLE_ERROR__RANDOMNESS_NOT_READY]: `Randomness is not yet revealed for this slot`,
+    [RAFFLE_ERROR__RANDOMNESS_STALE]: `Randomness account's seed_slot was set before this pool's commit_slot — stale randomness`,
     [RAFFLE_ERROR__RETRY_NOT_ELAPSED]: `Retry timeout has not elapsed since close_time`,
     [RAFFLE_ERROR__TREASURY_MISMATCH]: `Treasury account does not match ProtocolConfig.treasury`,
     [RAFFLE_ERROR__UNAUTHORIZED]: `Caller is not the program upgrade authority`,

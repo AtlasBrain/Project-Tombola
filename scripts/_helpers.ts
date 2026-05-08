@@ -36,18 +36,40 @@ export function rpcUrlFor(cluster: Cluster): string {
   }
 }
 
-/** Load a Solana keypair JSON file (the standard `[u8; 64]` format). */
+/** Load a Solana keypair JSON file (the standard `[u8; 64]` format).
+ *
+ * TS-MEDIUM-5: errors include the path so an operator running the script at
+ * 4am sees `at /Users/.../id.json` and not just `Unexpected token in JSON`.
+ */
 export async function loadKeypairSigner(path?: string): Promise<KeyPairSigner> {
   const fallback = resolve(homedir(), ".config", "solana", "id.json");
   const target = path ?? fallback;
-  const raw = readFileSync(target, "utf-8");
-  const arr: number[] = JSON.parse(raw);
-  if (!Array.isArray(arr) || arr.length !== 64) {
+  let raw: string;
+  try {
+    raw = readFileSync(target, "utf-8");
+  } catch (e) {
     throw new Error(
-      `loadKeypairSigner: expected 64-byte array at ${target}, got length ${arr.length}`,
+      `loadKeypairSigner: cannot read keypair at ${target}: ${(e as Error).message}`,
     );
   }
-  return createKeyPairSignerFromBytes(Uint8Array.from(arr));
+  let arr: unknown;
+  try {
+    arr = JSON.parse(raw);
+  } catch (e) {
+    throw new Error(
+      `loadKeypairSigner: invalid JSON in ${target}: ${(e as Error).message}`,
+    );
+  }
+  if (
+    !Array.isArray(arr) ||
+    arr.length !== 64 ||
+    arr.some((b) => typeof b !== "number" || !Number.isInteger(b) || b < 0 || b > 255)
+  ) {
+    throw new Error(
+      `loadKeypairSigner: expected JSON array of 64 bytes (0..255) at ${target}`,
+    );
+  }
+  return createKeyPairSignerFromBytes(Uint8Array.from(arr as number[]));
 }
 
 export function makeRpc(cluster: Cluster) {

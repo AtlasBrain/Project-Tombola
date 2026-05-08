@@ -68,6 +68,7 @@ import {
   getRedeemInviteCodeOneTicketInstruction,
   getRedeemInviteCodeWhitelistInstructionAsync,
   getReopenPublicPoolInstruction,
+  getRetryDrawPrivateInstruction,
   getRetryDrawPublicInstruction,
   getSettleDrawPrivateInstructionAsync,
   getSettleDrawPublicInstructionAsync,
@@ -82,6 +83,7 @@ import {
   parseRedeemInviteCodeOneTicketInstruction,
   parseRedeemInviteCodeWhitelistInstruction,
   parseReopenPublicPoolInstruction,
+  parseRetryDrawPrivateInstruction,
   parseRetryDrawPublicInstruction,
   parseSettleDrawPrivateInstruction,
   parseSettleDrawPublicInstruction,
@@ -104,12 +106,14 @@ import {
   type ParsedRedeemInviteCodeOneTicketInstruction,
   type ParsedRedeemInviteCodeWhitelistInstruction,
   type ParsedReopenPublicPoolInstruction,
+  type ParsedRetryDrawPrivateInstruction,
   type ParsedRetryDrawPublicInstruction,
   type ParsedSettleDrawPrivateInstruction,
   type ParsedSettleDrawPublicInstruction,
   type RedeemInviteCodeOneTicketInput,
   type RedeemInviteCodeWhitelistAsyncInput,
   type ReopenPublicPoolInput,
+  type RetryDrawPrivateInput,
   type RetryDrawPublicInput,
   type SettleDrawPrivateAsyncInput,
   type SettleDrawPublicAsyncInput,
@@ -228,6 +232,7 @@ export enum RaffleInstruction {
   RedeemInviteCodeOneTicket,
   RedeemInviteCodeWhitelist,
   ReopenPublicPool,
+  RetryDrawPrivate,
   RetryDrawPublic,
   SettleDrawPrivate,
   SettleDrawPublic,
@@ -362,6 +367,17 @@ export function identifyRaffleInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([221, 98, 4, 127, 65, 49, 2, 22]),
+      ),
+      0,
+    )
+  ) {
+    return RaffleInstruction.RetryDrawPrivate;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([67, 196, 220, 199, 172, 223, 162, 222]),
       ),
       0,
@@ -433,6 +449,9 @@ export type ParsedRaffleInstruction<
   | ({
       instructionType: RaffleInstruction.ReopenPublicPool;
     } & ParsedReopenPublicPoolInstruction<TProgram>)
+  | ({
+      instructionType: RaffleInstruction.RetryDrawPrivate;
+    } & ParsedRetryDrawPrivateInstruction<TProgram>)
   | ({
       instructionType: RaffleInstruction.RetryDrawPublic;
     } & ParsedRetryDrawPublicInstruction<TProgram>)
@@ -523,6 +542,13 @@ export function parseRaffleInstruction<TProgram extends string>(
       return {
         instructionType: RaffleInstruction.ReopenPublicPool,
         ...parseReopenPublicPoolInstruction(instruction),
+      };
+    }
+    case RaffleInstruction.RetryDrawPrivate: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: RaffleInstruction.RetryDrawPrivate,
+        ...parseRetryDrawPrivateInstruction(instruction),
       };
     }
     case RaffleInstruction.RetryDrawPublic: {
@@ -621,6 +647,10 @@ export type RafflePluginInstructions = {
   reopenPublicPool: (
     input: MakeOptional<ReopenPublicPoolInput, "payer">,
   ) => ReturnType<typeof getReopenPublicPoolInstruction> &
+    SelfPlanAndSendFunctions;
+  retryDrawPrivate: (
+    input: RetryDrawPrivateInput,
+  ) => ReturnType<typeof getRetryDrawPrivateInstruction> &
     SelfPlanAndSendFunctions;
   retryDrawPublic: (
     input: RetryDrawPublicInput,
@@ -731,6 +761,11 @@ export function raffleProgram() {
                 ...input,
                 payer: input.payer ?? client.payer,
               }),
+            ),
+          retryDrawPrivate: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getRetryDrawPrivateInstruction(input),
             ),
           retryDrawPublic: (input) =>
             addSelfPlanAndSendFunctions(

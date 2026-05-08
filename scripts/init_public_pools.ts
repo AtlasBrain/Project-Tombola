@@ -83,6 +83,19 @@ for (const poolType of [
   const dayOffset = BigInt(FIRST_CLOSE_DAY[poolType]);
   const firstCloseTime = dayZero + dayOffset * DAY + TWENTY_HOURS;
 
+  // TS-MEDIUM-6: validate firstCloseTime is comfortably in the future before
+  // sending a tx that the on-chain handler can't recover from. The handler
+  // checks `> now`, but a stale `RAFFLE_DAY0` (yesterday's Monday) plus
+  // small dayOffsets could land a firstCloseTime ~hours in the past.
+  const nowSec = BigInt(Math.floor(Date.now() / 1000));
+  if (firstCloseTime <= nowSec + 3600n) {
+    throw new Error(
+      `init: pool_type=${poolType} firstCloseTime=${firstCloseTime} is ` +
+        `≤ 1h in the future (now=${nowSec}). Refusing to initialize a pool ` +
+        `that's about to auto-close. Pick a future RAFFLE_DAY0.`,
+    );
+  }
+
   const ix = await client.initializePublicPool({
     payer,
     poolType,

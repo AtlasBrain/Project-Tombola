@@ -56,6 +56,9 @@ export type InitializePublicPoolInstruction<
   TAccountCounter extends string | AccountMeta<string> = string,
   TAccountPool extends string | AccountMeta<string> = string,
   TAccountPayer extends string | AccountMeta<string> = string,
+  TAccountProgram extends string | AccountMeta<string> =
+    "qWyk54XHmEaRhYCuuhoEPKSWRnucyiUiVJGZJFvZB1M",
+  TAccountProgramData extends string | AccountMeta<string> = string,
   TAccountSystemProgram extends string | AccountMeta<string> =
     "11111111111111111111111111111111",
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -73,6 +76,12 @@ export type InitializePublicPoolInstruction<
         ? WritableSignerAccount<TAccountPayer> &
             AccountSignerMeta<TAccountPayer>
         : TAccountPayer,
+      TAccountProgram extends string
+        ? ReadonlyAccount<TAccountProgram>
+        : TAccountProgram,
+      TAccountProgramData extends string
+        ? ReadonlyAccount<TAccountProgramData>
+        : TAccountProgramData,
       TAccountSystemProgram extends string
         ? ReadonlyAccount<TAccountSystemProgram>
         : TAccountSystemProgram,
@@ -127,15 +136,32 @@ export type InitializePublicPoolInput<
   TAccountCounter extends string = string,
   TAccountPool extends string = string,
   TAccountPayer extends string = string,
+  TAccountProgram extends string = string,
+  TAccountProgramData extends string = string,
   TAccountSystemProgram extends string = string,
 > = {
   counter: Address<TAccountCounter>;
   pool: Address<TAccountPool>;
   /**
-   * Permissionless — anyone can pay rent to bootstrap a public pool type.
-   * Spec § Security: no admin keys with pool-mutation power.
+   * Must be the program's upgrade authority (D-069 / MEDIUM-1 mitigation).
+   * Without this restriction, anyone could frontrun the deploy script with
+   * `first_close_time = now + 1`, bricking the pool_type slot for the
+   * legitimate launch (the per-pool-type counter is `init`-only). The spec
+   * § Security clause "no authority/admin keys with pool-mutation power"
+   * is about ONGOING pool mutation; one-time bootstrap is separate.
    */
   payer: TransactionSigner<TAccountPayer>;
+  /**
+   * The Raffle program's own account, used to derive its programdata
+   * address and verify it matches `program_data` below.
+   */
+  program?: Address<TAccountProgram>;
+  /**
+   * The BPF-Upgradeable-Loader-owned ProgramData account. We constrain
+   * that its `upgrade_authority_address` equals `payer.key()`. Same
+   * pattern as `initialize_protocol`.
+   */
+  programData: Address<TAccountProgramData>;
   systemProgram?: Address<TAccountSystemProgram>;
   poolType: InitializePublicPoolInstructionDataArgs["poolType"];
   firstCloseTime: InitializePublicPoolInstructionDataArgs["firstCloseTime"];
@@ -145,6 +171,8 @@ export function getInitializePublicPoolInstruction<
   TAccountCounter extends string,
   TAccountPool extends string,
   TAccountPayer extends string,
+  TAccountProgram extends string,
+  TAccountProgramData extends string,
   TAccountSystemProgram extends string,
   TProgramAddress extends Address = typeof RAFFLE_PROGRAM_ADDRESS,
 >(
@@ -152,6 +180,8 @@ export function getInitializePublicPoolInstruction<
     TAccountCounter,
     TAccountPool,
     TAccountPayer,
+    TAccountProgram,
+    TAccountProgramData,
     TAccountSystemProgram
   >,
   config?: { programAddress?: TProgramAddress },
@@ -160,6 +190,8 @@ export function getInitializePublicPoolInstruction<
   TAccountCounter,
   TAccountPool,
   TAccountPayer,
+  TAccountProgram,
+  TAccountProgramData,
   TAccountSystemProgram
 > {
   // Program address.
@@ -170,6 +202,8 @@ export function getInitializePublicPoolInstruction<
     counter: { value: input.counter ?? null, isWritable: true },
     pool: { value: input.pool ?? null, isWritable: true },
     payer: { value: input.payer ?? null, isWritable: true },
+    program: { value: input.program ?? null, isWritable: false },
+    programData: { value: input.programData ?? null, isWritable: false },
     systemProgram: { value: input.systemProgram ?? null, isWritable: false },
   };
   const accounts = originalAccounts as Record<
@@ -181,6 +215,10 @@ export function getInitializePublicPoolInstruction<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.program.value) {
+    accounts.program.value =
+      "qWyk54XHmEaRhYCuuhoEPKSWRnucyiUiVJGZJFvZB1M" as Address<"qWyk54XHmEaRhYCuuhoEPKSWRnucyiUiVJGZJFvZB1M">;
+  }
   if (!accounts.systemProgram.value) {
     accounts.systemProgram.value =
       "11111111111111111111111111111111" as Address<"11111111111111111111111111111111">;
@@ -192,6 +230,8 @@ export function getInitializePublicPoolInstruction<
       getAccountMeta("counter", accounts.counter),
       getAccountMeta("pool", accounts.pool),
       getAccountMeta("payer", accounts.payer),
+      getAccountMeta("program", accounts.program),
+      getAccountMeta("programData", accounts.programData),
       getAccountMeta("systemProgram", accounts.systemProgram),
     ],
     data: getInitializePublicPoolInstructionDataEncoder().encode(
@@ -203,6 +243,8 @@ export function getInitializePublicPoolInstruction<
     TAccountCounter,
     TAccountPool,
     TAccountPayer,
+    TAccountProgram,
+    TAccountProgramData,
     TAccountSystemProgram
   >);
 }
@@ -216,11 +258,26 @@ export type ParsedInitializePublicPoolInstruction<
     counter: TAccountMetas[0];
     pool: TAccountMetas[1];
     /**
-     * Permissionless — anyone can pay rent to bootstrap a public pool type.
-     * Spec § Security: no admin keys with pool-mutation power.
+     * Must be the program's upgrade authority (D-069 / MEDIUM-1 mitigation).
+     * Without this restriction, anyone could frontrun the deploy script with
+     * `first_close_time = now + 1`, bricking the pool_type slot for the
+     * legitimate launch (the per-pool-type counter is `init`-only). The spec
+     * § Security clause "no authority/admin keys with pool-mutation power"
+     * is about ONGOING pool mutation; one-time bootstrap is separate.
      */
     payer: TAccountMetas[2];
-    systemProgram: TAccountMetas[3];
+    /**
+     * The Raffle program's own account, used to derive its programdata
+     * address and verify it matches `program_data` below.
+     */
+    program: TAccountMetas[3];
+    /**
+     * The BPF-Upgradeable-Loader-owned ProgramData account. We constrain
+     * that its `upgrade_authority_address` equals `payer.key()`. Same
+     * pattern as `initialize_protocol`.
+     */
+    programData: TAccountMetas[4];
+    systemProgram: TAccountMetas[5];
   };
   data: InitializePublicPoolInstructionData;
 };
@@ -233,12 +290,12 @@ export function parseInitializePublicPoolInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedInitializePublicPoolInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 4) {
+  if (instruction.accounts.length < 6) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 4,
+        expectedAccountMetas: 6,
       },
     );
   }
@@ -254,6 +311,8 @@ export function parseInitializePublicPoolInstruction<
       counter: getNextAccount(),
       pool: getNextAccount(),
       payer: getNextAccount(),
+      program: getNextAccount(),
+      programData: getNextAccount(),
       systemProgram: getNextAccount(),
     },
     data: getInitializePublicPoolInstructionDataDecoder().decode(

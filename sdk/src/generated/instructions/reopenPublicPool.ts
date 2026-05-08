@@ -131,7 +131,13 @@ export type ReopenPublicPoolInput<
   previousPool: Address<TAccountPreviousPool>;
   /**
    * The new round's PDA. Round number = counter.current_round + 1 at
-   * instruction-entry time.
+   * instruction-entry time. We use `saturating_add` here (D-070 / MEDIUM-3)
+   * instead of `checked_add(...).expect("...")`: at u64::MAX, saturating
+   * keeps the same value which derives the SAME PDA as round N, so
+   * Anchor's `init` constraint correctly rejects with
+   * "account already in use" rather than the prior `expect` panicking
+   * with a generic program failure. The handler-body `checked_add(1)?`
+   * at line 68-73 still propagates `Overflow` as a typed error.
    */
   newPool: Address<TAccountNewPool>;
   /** Permissionless. Pays rent for the new round PDA. */
@@ -226,7 +232,13 @@ export type ParsedReopenPublicPoolInstruction<
     previousPool: TAccountMetas[1];
     /**
      * The new round's PDA. Round number = counter.current_round + 1 at
-     * instruction-entry time.
+     * instruction-entry time. We use `saturating_add` here (D-070 / MEDIUM-3)
+     * instead of `checked_add(...).expect("...")`: at u64::MAX, saturating
+     * keeps the same value which derives the SAME PDA as round N, so
+     * Anchor's `init` constraint correctly rejects with
+     * "account already in use" rather than the prior `expect` panicking
+     * with a generic program failure. The handler-body `checked_add(1)?`
+     * at line 68-73 still propagates `Overflow` as a typed error.
      */
     newPool: TAccountMetas[2];
     /** Permissionless. Pays rent for the new round PDA. */

@@ -45,6 +45,7 @@ import {
   getCommitDrawPrivateInstruction,
   getSettleDrawPrivateInstruction,
   getCloseEmptyPrivatePoolInstruction,
+  getRetryDrawPrivateInstruction,
   // account fetchers
   fetchProtocolConfig,
   fetchPublicPool,
@@ -223,7 +224,13 @@ export class RaffleClient {
     );
   }
 
-  /** Bootstrap a public pool of the given type with its first close_time. */
+  /**
+   * Bootstrap a public pool of the given type with its first close_time.
+   * Per D-069 / MEDIUM-1, the payer must equal the program's upgrade
+   * authority — the same one that called `initialize_protocol`. The on-chain
+   * handler verifies this against the BPF Upgradeable Loader's ProgramData
+   * account.
+   */
   async initializePublicPool(args: {
     payer: TransactionSigner;
     poolType: PoolTypeValue;
@@ -231,11 +238,14 @@ export class RaffleClient {
   }): Promise<Instruction> {
     const [counter] = await this.counterPda(args.poolType);
     const [pool] = await this.publicPoolPda(args.poolType, 1n);
+    const programData = await this.programDataPda();
     return getInitializePublicPoolInstruction(
       {
         counter,
         pool,
         payer: args.payer,
+        program: this.programId,
+        programData,
         poolType: args.poolType,
         firstCloseTime: args.firstCloseTime,
       },
@@ -430,22 +440,27 @@ export class RaffleClient {
     );
   }
 
-  /** Redeem an invite code in OneCodePerTicket mode → directly mints a single-ticket batch. */
+  /**
+   * Redeem an invite code in OneCodePerTicket mode → directly mints a
+   * single-ticket batch. The new TicketBatch PDA is seeded by
+   * `pool.totalTickets` at instruction-entry time, so concurrent redeemers
+   * can collide on the same `firstTicketId`. Pass `firstTicketIdHint` on
+   * retry with a refreshed total to avoid re-fetching. (TS-MEDIUM-1.)
+   */
   async redeemInviteCodeOneTicket(args: {
     buyer: TransactionSigner;
     pool: Address;
     code: string;
     proof: Uint8Array[];
-  }): Promise<Instruction> {
+    firstTicketIdHint?: bigint;
+  }): Promise<{ instruction: Instruction; ticketBatch: Address; firstTicketId: bigint }> {
     const codeBytes = new TextEncoder().encode(args.code);
     const codeHash = hashCode(args.code);
     const [redemptionRecord] = await this.redeemedCodePda(args.pool, codeHash);
-    const poolAcc = await fetchPrivatePool(this.rpc, args.pool);
-    const [ticketBatch] = await this.ticketBatchPda(
-      args.pool,
-      poolAcc.data.totalTickets,
-    );
-    return getRedeemInviteCodeOneTicketInstruction(
+    const firstTicketId =
+      args.firstTicketIdHint ?? (await fetchPrivatePool(this.rpc, args.pool)).data.totalTickets;
+    const [ticketBatch] = await this.ticketBatchPda(args.pool, firstTicketId);
+    const instruction = getRedeemInviteCodeOneTicketInstruction(
       {
         pool: args.pool,
         redemptionRecord,
@@ -456,6 +471,7 @@ export class RaffleClient {
       },
       { programAddress: this.programId },
     );
+    return { instruction, ticketBatch, firstTicketId };
   }
 
   /** Buy `quantity` tickets in a WhitelistMode private pool (buyer must already be whitelisted). */
@@ -500,6 +516,22 @@ export class RaffleClient {
       {
         pool: args.pool,
         randomnessAccount: args.randomnessAccount,
+        caller: args.caller,
+      },
+      { programAddress: this.programId },
+    );
+  }
+
+  /**
+   * Reset a private pool stuck in `AwaitingVrf` back to `Open` so a fresh
+   * `commit_draw_private` can run. Mirror of `retryDrawPublic` (D-068 /
+   * HIGH-3 mitigation): callable only after `RETRY_TIMEOUT_SECS` (1h) past
+   * `pool.close_time`. Permissionless — caller pays only the tx fee.
+   */
+  retryDrawPrivate(args: { caller: TransactionSigner; pool: Address }): Instruction {
+    return getRetryDrawPrivateInstruction(
+      {
+        pool: args.pool,
         caller: args.caller,
       },
       { programAddress: this.programId },

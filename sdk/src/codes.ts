@@ -6,8 +6,11 @@
 // dependencies. Hashing matches programs/raffle/src/merkle.rs::hash_leaf
 // (D-053): the on-chain seed expression also calls hash_leaf, so codes are
 // passed in their human-readable string form to redeem_invite_code_*.
-
-import { randomBytes } from "node:crypto";
+//
+// Runtime: this module is browser-AND-node compatible. We use
+// `globalThis.crypto.getRandomValues` (available in Node 20+ and every
+// modern browser) so frontend bundles can import this without polyfills
+// (TS-LOW-9 from the 2026-05-08 ultrareview).
 
 import { hashLeaf, buildTree, proofFor } from "./merkle.js";
 
@@ -24,6 +27,20 @@ const toHex = (b: Uint8Array): string => {
   return out;
 };
 
+const getRandomBytes = (n: number): Uint8Array => {
+  const c = globalThis.crypto;
+  if (!c || typeof c.getRandomValues !== "function") {
+    throw new Error(
+      "generateInviteCode: globalThis.crypto.getRandomValues is unavailable. " +
+        "Node 20+ and modern browsers ship it; if you see this, ensure your " +
+        "runtime exposes WebCrypto.",
+    );
+  }
+  const buf = new Uint8Array(n);
+  c.getRandomValues(buf);
+  return buf;
+};
+
 export function generateInviteCode(
   byteLen: number = DEFAULT_CODE_BYTE_LEN,
 ): string {
@@ -32,7 +49,7 @@ export function generateInviteCode(
       `generateInviteCode: byteLen must be a positive integer, got ${byteLen}`,
     );
   }
-  return toHex(randomBytes(byteLen));
+  return toHex(getRandomBytes(byteLen));
 }
 
 export function encodeCode(code: string): Uint8Array {

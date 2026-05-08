@@ -322,21 +322,41 @@ async function findWinningBatch(
   pool: Address,
   winnerId: bigint,
 ): Promise<Address> {
-  // Step 1: scan ticket-batch PDAs by walking first_ticket_id 0, batch.last+1, ...
+  // TS-MEDIUM-7: distinguish "account does not exist" (legit walk-end) from
+  // "transient RPC error" (rate limit / timeout / devnet flake). The original
+  // catch-all reported misleading "no batch contains winner" errors when the
+  // RPC blipped mid-walk on a tree that did contain the winner. Now: retry
+  // transient errors a couple of times, surface terminal errors clearly.
   let firstTicketId = 0n;
   for (let i = 0; i < 32; i++) {
-    try {
-      const batch = await client.getTicketBatch(pool, firstTicketId);
-      if (batch.firstTicketId <= winnerId && winnerId <= batch.lastTicketId) {
-        const [pda] = await client.ticketBatchPda(pool, firstTicketId);
-        return pda;
+    let batch;
+    let attempt = 0;
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      try {
+        batch = await client.getTicketBatch(pool, firstTicketId);
+        break;
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (/Account does not exist|not found|AccountNotFound/i.test(msg)) {
+          throw new Error(
+            `findWinningBatch: walked all batches, none contained winner_id=${winnerId} (last firstTicketId=${firstTicketId})`,
+          );
+        }
+        if (attempt >= 2) {
+          throw new Error(
+            `findWinningBatch: RPC failed at firstTicketId=${firstTicketId} after 3 attempts: ${msg}`,
+          );
+        }
+        attempt++;
+        await sleep(500 * attempt);
       }
-      firstTicketId = batch.lastTicketId + 1n;
-    } catch (e) {
-      throw new Error(
-        `findWinningBatch: no batch contains winner_id=${winnerId} (last firstTicketId=${firstTicketId}): ${(e as Error).message}`,
-      );
     }
+    if (batch.firstTicketId <= winnerId && winnerId <= batch.lastTicketId) {
+      const [pda] = await client.ticketBatchPda(pool, firstTicketId);
+      return pda;
+    }
+    firstTicketId = batch.lastTicketId + 1n;
   }
   throw new Error(
     `findWinningBatch: gave up after 32 hops, last firstTicketId=${firstTicketId}`,
