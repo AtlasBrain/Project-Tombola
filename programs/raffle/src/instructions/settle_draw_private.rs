@@ -60,8 +60,7 @@ pub fn handler(ctx: Context<SettleDrawPrivate>) -> Result<()> {
     );
 
     // HIGH-2 / D-067: same freshness check as settle_draw_public.
-    let seed_slot =
-        vrf::read_seed_slot(&ctx.accounts.randomness_account.to_account_info())?;
+    let seed_slot = vrf::read_seed_slot(&ctx.accounts.randomness_account.to_account_info())?;
     require!(
         seed_slot > ctx.accounts.pool.commit_slot,
         ErrorCode::RandomnessStale,

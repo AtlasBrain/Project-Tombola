@@ -1,9 +1,14 @@
 # Session Handoff — Project Tombola (Solana Raffle Protocol)
 
-**Last updated:** 2026-05-08, post-PR shipping.
-**Read this file first when resuming.** Then read `PROTOCOL_SPEC.md` (source of truth), `THREAT_MODEL.md` (audit-facing matrix), and skim `DESIGN_DECISIONS.md` (D-001 through D-065).
+**Last updated:** 2026-05-08, post-ultrareview cleanup.
+**Read this file first when resuming.** Then read `PROTOCOL_SPEC.md` (source of truth), `THREAT_MODEL.md` (audit-facing matrix), and skim `DESIGN_DECISIONS.md` (D-001 through D-071).
 
-**PR open:** https://github.com/AtlasBrain/Project-Tombola/pull/1 — *Tombola raffle protocol — audit-ready (build steps 1–12)*. The 12-step build is shipped to GitHub and ready for external audit engagement.
+**PR open:** https://github.com/AtlasBrain/Project-Tombola/pull/1 — *Tombola raffle protocol — audit-ready (build steps 1–12)*. The 12-step build is shipped to GitHub. **An ultrareview pass on top of step 12 surfaced 3 HIGH-severity bugs that have all been fixed (commits a47db8e, 7019f85, c6712c9).** Ready for external audit engagement.
+
+**Ultrareview (2026-05-08).** Two parallel deep-review agents (Rust + TS) found:
+- **3 HIGH** in Rust at the VRF/state-machine seam — all fixed (D-066, D-067, D-068). Existing 86-test corpus + ~4 800 proptest didn't catch them; new tests added per fix.
+- **5 MEDIUM** in Rust + 9 MEDIUM in TS — 7 of those fixed (D-069, D-070, D-071, MEDIUM-5 typed creator error, plus all 4 actionable TS-MEDIUMs). MEDIUM-2 (lamport ordering convention) and the smoke-test polish items (M-8/M-9) deferred — not security; tracked in REVIEW-RUST.md / REVIEW-TS.md but those files are gitignored, see commit messages for the canonical list.
+- **Browser-compat** for `sdk/src/codes.ts::generateInviteCode` (TS-LOW-9 was a frontend pre-req): replaced `node:crypto.randomBytes` with `globalThis.crypto.getRandomValues`. The SDK now bundles cleanly into a browser without polyfills.
 
 **Devnet smoke test status: DEFERRED (blocked on devnet SOL, not on code).**
 The codebase is fully wired for `RAFFLE_DEVNET_SMOKE=1 yarn test:smoke`. The smoke run was attempted on 2026-05-08 but blocked by exhausted public faucet quotas + a fresh wallet that doesn't yet meet anti-abuse heuristics on QuickNode/Helius. The test gates **mainnet** only, not audit engagement. Resume once devnet SOL is available — see `## Resuming the devnet smoke test` below.

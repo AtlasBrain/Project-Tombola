@@ -75,8 +75,7 @@ pub fn handler(ctx: Context<SettleDrawPublic>, _pool_type: u8, _round: u64) -> R
     // winner-grinding attack. Switchboard's `commitIx` advances seed_slot
     // every time it's called, so a freshly-committed randomness account
     // always has `seed_slot > pool.commit_slot`.
-    let seed_slot =
-        vrf::read_seed_slot(&ctx.accounts.randomness_account.to_account_info())?;
+    let seed_slot = vrf::read_seed_slot(&ctx.accounts.randomness_account.to_account_info())?;
     require!(
         seed_slot > ctx.accounts.pool.commit_slot,
         ErrorCode::RandomnessStale,

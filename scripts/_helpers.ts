@@ -63,7 +63,9 @@ export async function loadKeypairSigner(path?: string): Promise<KeyPairSigner> {
   if (
     !Array.isArray(arr) ||
     arr.length !== 64 ||
-    arr.some((b) => typeof b !== "number" || !Number.isInteger(b) || b < 0 || b > 255)
+    arr.some(
+      (b) => typeof b !== "number" || !Number.isInteger(b) || b < 0 || b > 255,
+    )
   ) {
     throw new Error(
       `loadKeypairSigner: expected JSON array of 64 bytes (0..255) at ${target}`,

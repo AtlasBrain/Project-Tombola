@@ -54,9 +54,7 @@ pub fn handler(ctx: Context<CommitDrawPublic>, _pool_type: u8, _round: u64) -> R
     // (below) the account is unused, so we only validate when we actually
     // bind. Single read; the borrow is released before the bind.
     if ctx.accounts.pool.total_tickets > 0 {
-        vrf::validate_randomness_account(
-            &ctx.accounts.randomness_account.to_account_info(),
-        )?;
+        vrf::validate_randomness_account(&ctx.accounts.randomness_account.to_account_info())?;
     }
 
     // Spec line 105: "If a public pool has zero tickets at close, skip VRF,

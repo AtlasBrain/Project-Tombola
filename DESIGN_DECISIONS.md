@@ -595,6 +595,61 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+## Ultrareview (post-step-12, 2026-05-08)
+
+A self-review pass surfaced 3 HIGH security findings + 5 MEDIUMs that the
+existing test corpus (86 LiteSVM + ~4 800 proptest) didn't catch — they
+sat at the VRF / state-machine seam where proptest doesn't go. Fixed in
+4 atomic commits; auditors should read the matching commit messages
+(`a47db8e`, `7019f85`, `c6712c9`, `4c40010`, `d264f21`) for full context.
+
+### D-066 — `commit_draw_*` validates Switchboard randomness account discriminator before binding (HIGH-1)
+
+- **Decision:** Both `commit_draw_public` and `commit_draw_private` now call `vrf::validate_randomness_account` (discriminator + length check) before writing `pool.vrf_request`. The check is gated by `total_tickets > 0` so the zero-ticket short-circuit still works.
+- **Why:** Without this, a griefer could submit `Pubkey::default()` as the randomness account; the pool would transition to `AwaitingVrf` bound to a garbage account, settle would fail at reveal time, and the pool would only recover via `retry_draw_public` (which the same griefer could keep blocking) — or, for private pools, it would lock the pot permanently.
+- **What this rejects:** "validation happens lazily at settle." That was the original design; it's wrong because it lets the grief land before validation runs.
+- **Date:** 2026-05-08 ultrareview.
+
+### D-067 — `settle_draw_*` requires `seed_slot > pool.commit_slot` (HIGH-2)
+
+- **Decision:** Both settle handlers now read `vrf::read_seed_slot` and require it to be strictly greater than `pool.commit_slot`. New error code `RandomnessStale = 6023`.
+- **Why:** Without this freshness check, a caller who controls a randomness account whose value is already known to them (e.g. they revealed it on a previous round and never re-committed) could re-bind it via `commit_draw_*` (HIGH-1 was the entry point) and time settle to land at the prior `reveal_slot`. The pool would resolve to a winner the attacker chose. Switchboard's own `commitIx` always advances `seed_slot`, so legitimate flow always satisfies `seed_slot > commit_slot`.
+- **What this rejects:** the original design where settle relied solely on `randomness_account.key() == bound_account` to prevent attacker-chosen reveals. That check prevents OTHER callers from substituting a different account but doesn't prevent the same caller from substituting a stale value.
+- **Note:** THREAT_MODEL.md row 3 had previously claimed this check was in place; the doc was a lie that this change makes truthful. `vrf::read_seed_slot` was previously dead code (LOW-4); is now used.
+- **Date:** 2026-05-08 ultrareview.
+
+### D-068 — `retry_draw_private` mirrors `retry_draw_public` (HIGH-3)
+
+- **Decision:** New instruction `retry_draw_private` (account `pool: PrivatePool, caller: Signer`). Same `RETRY_TIMEOUT_SECS` (1h) gate past `pool.close_time`, same `vrf_paid` retention.
+- **Why:** Public pools have always had `retry_draw_public` for stuck-VRF recovery. Private pools didn't, so any failed VRF reveal (Switchboard outage, attacker-bound garbage, oracle slashing) would lock the pot permanently for all ticket holders. Switchboard has had multi-hour devnet outages historically.
+- **What this rejects:** "private pools shouldn't retry — let the creator manually unlock via a separate refund instruction." Considered a `refund_private_pool` instruction that returns each buyer's ticket_price after a long timeout, but the surface area is much larger (per-buyer iteration, ticket-batch traversal, edge cases at the rent boundary). Mirroring retry was 100 LoC; the alternative was 500 LoC plus its own audit.
+- **Date:** 2026-05-08 ultrareview.
+
+### D-069 — `initialize_public_pool` requires the upgrade authority (MEDIUM-1)
+
+- **Decision:** `initialize_public_pool` now requires `payer == program.upgrade_authority` (same constraint pattern as `initialize_protocol`).
+- **Why:** Without this, anyone could frontrun the deploy script with `first_close_time = now + 1`, claiming the per-pool-type `init`-only counter PDA. The legitimate deployer would then be locked out — they couldn't redeploy at the same program ID without burning the keypair.
+- **What this rejects:** "spec line 235 says no admin keys with pool-mutation power, so init must be permissionless." Re-read: the spec text is about *ongoing* pool mutation (pause, drain, force-close), not one-time bootstrap. Bootstrap is a governance-class operation, separate from runtime. Same reasoning that put `initialize_protocol` behind upgrade-authority applies here.
+- **What this enables:** Post-mainnet, when the upgrade authority is rotated to the 2-of-3 Squads multisig (D-009), only the multisig can spawn new pool types — which is the right blast radius.
+- **Date:** 2026-05-08 ultrareview.
+
+### D-070 — `reopen_public_pool` uses `saturating_add` in seed expression (MEDIUM-3)
+
+- **Decision:** The `new_pool` PDA seed uses `counter.current_round.saturating_add(1).to_le_bytes()` instead of `.checked_add(1).expect("round overflow")`.
+- **Why:** Anchor evaluates seed expressions before the handler runs, and `expect` panics there are reported as generic program failures rather than typed `ErrorCode::Overflow`. At u64::MAX rounds the saturating version derives the same PDA as round N (round_number = u64::MAX both times), which Anchor rejects with the standard "account already in use" error — clean, typed-ish, no panic. The handler-body `checked_add(1)?` still propagates `Overflow` for clarity in normal operation.
+- **What this rejects:** introducing `new_round: u64` as an instruction argument so the handler could validate it before deriving the seed. Cleaner separation of concerns but two extra wire bytes per call and one more constraint to maintain. The saturating approach is genuinely simpler and reaches the same behaviour at the unreachable boundary.
+- **Date:** 2026-05-08 ultrareview.
+
+### D-071 — `reopen_public_pool` snaps `new_close` forward when caught up (MEDIUM-4)
+
+- **Decision:** `new_close = max(previous.close_time + duration, now + duration)`. If the operator delays reopen by a full duration, the new round opens with `close_time = now + duration` rather than `prev.close + duration` (which would already be in the past).
+- **Why:** Without this, every reopen during a catch-up created a dead round — `now > new_close` immediately, no buys possible, requiring an immediate commit-then-reopen by hand. Annoying ops, not a security issue. The snap-forward preserves the cadence going forward.
+- **What this rejects:** "treat catch-up as expected and document a script." Considered, but the script would be `for n in (rounds_missed):; commit; reopen;` — the on-chain cost (rent for each dead round, proof-system fee for each commit) would scale linearly with operator delay. The fix moves it into the handler, single constant.
+- **Tests:** test_full_public_lifecycle's reopen assertion changed to `r2.close_time == max(prev.close + duration, now + duration)`. test_reopen_public_pool's happy-path test snapshots the clock to compute the expected close.
+- **Date:** 2026-05-08 ultrareview.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:

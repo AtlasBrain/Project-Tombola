@@ -63,7 +63,9 @@ pub enum ErrorCode {
     NonEmptyPool, // 6022
 
     // ----- ultrareview / step 12 -----
-    #[msg("Randomness account's seed_slot was set before this pool's commit_slot — stale randomness")]
+    #[msg(
+        "Randomness account's seed_slot was set before this pool's commit_slot — stale randomness"
+    )]
     RandomnessStale, // 6023
     #[msg("Provided creator account does not match the pool's creator")]
     CreatorMismatch, // 6024

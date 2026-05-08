@@ -47,9 +47,7 @@ pub fn handler(ctx: Context<CommitDrawPrivate>) -> Result<()> {
     // account would lock the pot permanently. Validating up-front prevents
     // that DoS.
     if ctx.accounts.pool.total_tickets > 0 {
-        vrf::validate_randomness_account(
-            &ctx.accounts.randomness_account.to_account_info(),
-        )?;
+        vrf::validate_randomness_account(&ctx.accounts.randomness_account.to_account_info())?;
     }
 
     if ctx.accounts.pool.total_tickets == 0 {

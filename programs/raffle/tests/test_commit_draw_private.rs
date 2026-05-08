@@ -159,12 +159,11 @@ fn commit_draw_private_with_uninitialized_randomness_account_fails() {
     let result = commit_private(&mut svm, pool, randomness_pk, &caller);
     let failed_with_expected_code = match result {
         Ok(_) => false,
-        Err(meta) => meta.meta.logs.iter().any(|l| {
-            l.contains(&format!(
-                "Error Number: {}",
-                ERR_INVALID_RANDOMNESS_ACCOUNT
-            ))
-        }),
+        Err(meta) => meta
+            .meta
+            .logs
+            .iter()
+            .any(|l| l.contains(&format!("Error Number: {}", ERR_INVALID_RANDOMNESS_ACCOUNT))),
     };
     assert!(
         failed_with_expected_code,
