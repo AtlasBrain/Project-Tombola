@@ -1,0 +1,72 @@
+name: devnet-draw
+
+# Operator-side draw cycle for the four public pools on devnet.
+# Runs `yarn draw:devnet -- --once` every 5 minutes (the minimum cron
+# granularity GitHub Actions allows). Each invocation polls all 4 pools
+# and submits at most one state-machine transition per pool, then exits.
+#
+# This is the production keeper for devnet. It needs two secrets to be
+# configured in the repo settings — see docs/operator-cron.md for setup.
+#
+# Disable temporarily: GitHub UI → Actions → "devnet-draw" → Disable workflow.
+# Resume: same place, "Enable workflow".
+
+on:
+  schedule:
+    # Every 5 minutes. GH Actions may delay scheduled runs by up to ~15 min
+    # under high load — that is well within the protocol's RETRY_TIMEOUT_SECS
+    # (3600s) and the smallest pool cadence (Weekly = 7 days).
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+# Prevent two scheduled runs from overlapping. If a run is mid-flight when
+# the next cron tick fires, the new run waits in queue rather than racing
+# the in-flight one. Each daemon invocation is permissionless and
+# race-resolves cleanly on chain (D-067), but serializing avoids burning
+# duplicate Helius RPC quota.
+concurrency:
+  group: devnet-draw
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Stage operator keypair
+        env:
+          RAFFLE_DEVNET_KEYPAIR: ${{ secrets.RAFFLE_DEVNET_KEYPAIR }}
+        run: |
+          if [ -z "$RAFFLE_DEVNET_KEYPAIR" ]; then
+            echo "::error::RAFFLE_DEVNET_KEYPAIR secret is not set — see docs/operator-cron.md"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP"
+          # %s preserves the exact secret bytes (no shell interpolation).
+          # GitHub auto-masks secret values in logs.
+          printf '%s' "$RAFFLE_DEVNET_KEYPAIR" > "$RUNNER_TEMP/operator-keypair.json"
+          chmod 600 "$RUNNER_TEMP/operator-keypair.json"
+          echo "RAFFLE_KEYPAIR=$RUNNER_TEMP/operator-keypair.json" >> "$GITHUB_ENV"
+
+      - name: Run one draw sweep
+        env:
+          # Optional: override RPC URL (e.g., Helius dedicated devnet endpoint).
+          # When unset, the daemon falls back to the public devnet RPC, which
+          # is rate-limited but functional for 5-min cron cadence.
+          RAFFLE_RPC_URL: ${{ secrets.RAFFLE_DEVNET_RPC_URL }}
+        run: yarn draw:devnet -- --once
