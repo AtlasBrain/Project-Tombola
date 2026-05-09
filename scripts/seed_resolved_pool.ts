@@ -28,6 +28,7 @@ import { resolve } from "node:path";
 
 import {
   appendTransactionMessageInstruction,
+  appendTransactionMessageInstructions,
   assertIsTransactionWithBlockhashLifetime,
   createSolanaRpcSubscriptions,
   createTransactionMessage,
@@ -188,6 +189,193 @@ const commitIx = await client.commitDrawPublic({
 });
 await sendOne(commitIx, deployer);
 console.log(`lifecycle: stage-2 complete (buy + wait + commit_draw)`);
+
+// ---------- stage 3: atomic [create_randomness, settle_draw] with retry ----------
+
+// sb-mock has no codama-generated TS bindings (codegen is not extended for it;
+// the program is local-only). We hand-build the Instruction object using the
+// declared program ID and the Anchor 8-byte discriminator.
+
+// Anchor instruction discriminator = first 8 bytes of sha256("global:create_randomness")
+// Computed via:
+//   python3 -c "import hashlib; h=hashlib.sha256(b'global:create_randomness').digest()[:8]; print(list(h))"
+const CREATE_RANDOMNESS_DISC = new Uint8Array([
+  38, 162, 107, 229, 152, 79, 208, 23,
+]);
+
+function u64Le(n: bigint): Uint8Array {
+  const buf = new Uint8Array(8);
+  new DataView(buf.buffer).setBigUint64(0, n, /* littleEndian */ true);
+  return buf;
+}
+
+async function valueFromSeed(seed: string): Promise<Uint8Array> {
+  const enc = new TextEncoder().encode(seed);
+  const hash = await crypto.subtle.digest("SHA-256", enc);
+  return new Uint8Array(hash);
+}
+
+function buildCreateRandomnessIx(
+  randomnessKp: KeyPairSigner,
+  payer: KeyPairSigner,
+  seedSlot: bigint,
+  revealSlot: bigint,
+  value: Uint8Array, // length 32
+) {
+  if (value.length !== 32) throw new Error("value must be 32 bytes");
+  const data = new Uint8Array(8 + 8 + 8 + 32);
+  data.set(CREATE_RANDOMNESS_DISC, 0);
+  data.set(u64Le(seedSlot), 8);
+  data.set(u64Le(revealSlot), 16);
+  data.set(value, 24);
+  // AccountRole values per @solana/kit:
+  //   0 = READONLY, 1 = WRITABLE, 2 = READONLY_SIGNER, 3 = WRITABLE_SIGNER
+  // Include `signer` on writable-signer metas so signTransactionMessageWithSigners
+  // can discover and sign for them.
+  return {
+    programAddress: SB_MOCK_PROGRAM_ID,
+    accounts: [
+      {
+        address: randomnessKp.address,
+        role: 3 /* WRITABLE_SIGNER */,
+        signer: randomnessKp,
+      },
+      {
+        address: payer.address,
+        role: 3 /* WRITABLE_SIGNER */,
+        signer: payer,
+      },
+      { address: "11111111111111111111111111111111", role: 0 /* READONLY */ },
+    ],
+    data,
+  };
+}
+
+const value = await valueFromSeed("tombola-localnet-seed-2026-05-09");
+
+// Compute winner off-chain to identify the winning TicketBatch.
+// Mirrors settle_draw_public.rs handler: random_u64 = LE u64 from value[0..8], winner_id = random_u64 % total_tickets.
+const randomU64 =
+  BigInt(value[0]) |
+  (BigInt(value[1]) << 8n) |
+  (BigInt(value[2]) << 16n) |
+  (BigInt(value[3]) << 24n) |
+  (BigInt(value[4]) << 32n) |
+  (BigInt(value[5]) << 40n) |
+  (BigInt(value[6]) << 48n) |
+  (BigInt(value[7]) << 56n);
+const totalTickets = 10n; // sum of buyerQuantities
+const winnerId = randomU64 % totalTickets;
+console.log(`lifecycle: predicted winner_id=${winnerId}`);
+
+// Identify the batch that contains winnerId.
+// Batch layout: buyer[0]=0..4, buyer[1]=5..7, buyer[2]=8..9
+const batchStarts = [0n, 5n, 8n];
+// Find the largest batchStart that is <= winnerId (last matching element).
+const winningFirstTicketId =
+  [...batchStarts].reverse().find((start: bigint) => start <= winnerId) ?? 0n;
+console.log(`lifecycle: winning batch first_ticket_id=${winningFirstTicketId}`);
+
+const [winningBatchPda] = await client.ticketBatchPda(
+  poolPda,
+  winningFirstTicketId,
+);
+const winningBatchAccount = await client.getTicketBatch(
+  poolPda,
+  winningFirstTicketId,
+);
+const winnerAddress = winningBatchAccount.owner;
+console.log(
+  `lifecycle: winning_batch=${winningBatchPda} winner=${winnerAddress}`,
+);
+
+const SETTLE_MAX_RETRIES = 5;
+let settled = false;
+for (let attempt = 1; attempt <= SETTLE_MAX_RETRIES; attempt++) {
+  // Fetch the slot just before signing — the tx must land at the same slot.
+  const slot = BigInt(await rpc.getSlot({ commitment: "processed" }).send());
+
+  // getSlot("processed") returns the most-recently-completed slot N.
+  // A tx broadcast immediately after will typically land at slot N+1.
+  // Alternate between slot+1 and slot+2 on successive attempts to cover
+  // any additional build/sign latency on slower machines.
+  const slotOffset = attempt <= 2 ? 1n : attempt <= 4 ? 2n : 1n;
+  const revealSlot = slot + slotOffset;
+  const createIx = buildCreateRandomnessIx(
+    randomness,
+    deployer,
+    slot, // seed_slot — arbitrary, reuse current slot
+    revealSlot, // reveal_slot must equal landing slot
+    value,
+  );
+  const settleIx = await client.settleDrawPublic({
+    caller: deployer,
+    poolType: PoolType.Weekly,
+    round: 1n,
+    randomnessAccount: randomness.address,
+    winningBatch: winningBatchPda,
+    winner: winnerAddress,
+    treasury: deployer.address, // deployer was set as treasury in initializeProtocol
+  });
+
+  const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
+  const txMessage = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayerSigner(deployer, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
+    (m) =>
+      appendTransactionMessageInstructions(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        [createIx as any, settleIx],
+        m,
+      ),
+  );
+  const signed = await signTransactionMessageWithSigners(txMessage);
+  assertIsTransactionWithBlockhashLifetime(signed);
+
+  try {
+    // skipPreflight=true: preflight simulation runs at the current slot which
+    // is one behind reveal_slot (slot+1), so it always gets RandomnessNotReady.
+    // We skip simulation and let the real on-chain execution decide.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await sendAndConfirm(signed, {
+      commitment: "processed",
+      skipPreflight: true,
+    } as any);
+    console.log(`lifecycle: settle attempt ${attempt} ok at slot=${slot}`);
+    settled = true;
+    break;
+  } catch (e: unknown) {
+    const msg = String(e instanceof Error ? e.message : e);
+    // RandomnessNotReady = 6011 = 0x177b — retry on slot drift.
+    // @solana/kit surfaces the on-chain failure as "Custom program error: #6011"
+    // (cause) or at simulation time as "Transaction simulation failed" (outer).
+    // Match all forms including the cause chain.
+    const fullStr =
+      msg +
+      " " +
+      String(
+        (e as Error & { cause?: unknown })?.cause instanceof Error
+          ? (e as Error & { cause?: unknown }).cause
+          : "",
+      );
+    if (
+      /RandomnessNotReady|0x177b|#6011/i.test(fullStr) &&
+      attempt < SETTLE_MAX_RETRIES
+    ) {
+      console.log(
+        `lifecycle: settle attempt ${attempt} retry — ${msg.slice(0, 100)}`,
+      );
+      continue;
+    }
+    throw e;
+  }
+}
+if (!settled) {
+  throw new Error(`settle_draw failed after ${SETTLE_MAX_RETRIES} attempts`);
+}
+
+console.log(`lifecycle: stage-3 complete (atomic settle)`);
 
 // ============================================================
 // Helpers
