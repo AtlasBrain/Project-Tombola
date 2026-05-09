@@ -31,6 +31,8 @@ import {
   assertIsTransactionWithBlockhashLifetime,
   createSolanaRpcSubscriptions,
   createTransactionMessage,
+  generateKeyPairSigner,
+  type KeyPairSigner,
   pipe,
   sendAndConfirmTransactionFactory,
   setTransactionMessageFeePayerSigner,
@@ -136,6 +138,56 @@ console.log(
 );
 
 console.log(`lifecycle: stage-1 complete (preflight + deploy + init)`);
+
+// ---------- buy phase: 3 buyers, varying quantities ----------
+
+const buyerQuantities: bigint[] = [5n, 3n, 2n];
+const buyers: KeyPairSigner[] = [];
+let cumulative = 0n;
+
+for (let i = 0; i < buyerQuantities.length; i++) {
+  const qty = buyerQuantities[i];
+  const buyer = await generateKeyPairSigner();
+  // 0.01 SOL/ticket + 0.005 SOL slack for fees + rent.
+  const fundingLamports = qty * 10_000_000n + 5_000_000n;
+  await ensureFunded(buyer.address, fundingLamports);
+
+  const { instruction: buyIx } = await client.buyTicketPublic({
+    buyer,
+    poolType: PoolType.Weekly,
+    round: 1n,
+    quantity: qty,
+    firstTicketIdHint: cumulative,
+  });
+  await sendOne(buyIx, buyer);
+  console.log(
+    `lifecycle: buyer[${i}]=${buyer.address} qty=${qty} first_ticket=${cumulative}`,
+  );
+  buyers.push(buyer);
+  cumulative += qty;
+}
+
+console.log(`lifecycle: total tickets sold = ${cumulative}`);
+
+// ---------- wait until close_time + 5s ----------
+
+const waitMs = Math.max(0, Number(closeTime) * 1000 + 5_000 - Date.now());
+console.log(`lifecycle: waiting ${waitMs}ms for close_time...`);
+await new Promise((r) => setTimeout(r, waitMs));
+
+// ---------- commit_draw_public ----------
+
+const randomness: KeyPairSigner = await generateKeyPairSigner();
+console.log(`lifecycle: randomness account = ${randomness.address}`);
+
+const commitIx = await client.commitDrawPublic({
+  caller: deployer,
+  poolType: PoolType.Weekly,
+  round: 1n,
+  randomnessAccount: randomness.address,
+});
+await sendOne(commitIx, deployer);
+console.log(`lifecycle: stage-2 complete (buy + wait + commit_draw)`);
 
 // ============================================================
 // Helpers
