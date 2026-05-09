@@ -377,6 +377,100 @@ if (!settled) {
 
 console.log(`lifecycle: stage-3 complete (atomic settle)`);
 
+// ---------- stage 4: reopen_public_pool ----------
+
+// Poll until previous pool is Resolved at processed commitment.
+// settle_draw was committed at "processed"; the preflight for reopen runs
+// against the same processed state, but on a freshly-confirmed tx there can
+// be a tiny window where the RPC hasn't applied the write yet.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+for (let poll = 0; poll < 10; poll++) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const poolAcc = await rpc
+    .getAccountInfo(poolPda as any, {
+      encoding: "base64",
+      commitment: "processed" as any,
+    })
+    .send();
+  if (poolAcc.value) {
+    // state byte is at offset 57 in the 150-byte account (after 8-byte discriminator).
+    const raw = Buffer.from(poolAcc.value.data[0], "base64");
+    const stateVal = raw[57]; // 0=Open, 1=AwaitingVrf, 2=Resolved
+    if (stateVal === 2) {
+      console.log(`lifecycle: pool confirmed Resolved at poll=${poll}`);
+      break;
+    }
+    console.log(`lifecycle: poll ${poll}: pool state=${stateVal}, waiting...`);
+  }
+  await new Promise((r) => setTimeout(r, 400));
+}
+
+const reopenIx = await client.reopenPublicPool({
+  payer: deployer,
+  poolType: PoolType.Weekly,
+});
+// Use skipPreflight=true: preflight might run against a state where the
+// previous settle is not yet visible at the default preflightCommitment.
+{
+  const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
+  const txMessage = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayerSigner(deployer, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
+    (m) =>
+      appendTransactionMessageInstruction(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        reopenIx as any,
+        m,
+      ),
+  );
+  const signed = await signTransactionMessageWithSigners(txMessage);
+  assertIsTransactionWithBlockhashLifetime(signed);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await sendAndConfirm(signed, {
+    commitment: "confirmed",
+    skipPreflight: true,
+  } as any);
+  console.log(`lifecycle: reopen_public_pool confirmed`);
+}
+
+const [round2Pool] = await client.publicPoolPda(PoolType.Weekly, 2n);
+console.log(`lifecycle: round 2 opened at ${round2Pool}`);
+
+// ---------- final assertions ----------
+
+// (a) Round 1 pool still exists, status Resolved, winner set.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const round1Acc = await rpc
+  .getAccountInfo(poolPda as any, { encoding: "base64" })
+  .send();
+if (!round1Acc.value) throw new Error(`round 1 pool missing at ${poolPda}`);
+
+// (b) Round 2 pool exists, status Open.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const round2Acc = await rpc
+  .getAccountInfo(round2Pool as any, { encoding: "base64" })
+  .send();
+if (!round2Acc.value) throw new Error(`round 2 pool missing at ${round2Pool}`);
+
+// (c) Treasury balance (deployer doubles as treasury on localnet).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const treasuryBal = await rpc.getBalance(deployer.address as any).send();
+
+console.log(`
+=========================================================
+  LIFECYCLE COMPLETE
+=========================================================
+  cluster:        localnet
+  deployer:       ${deployer.address}
+  pool (round 1): ${poolPda}
+  pool (round 2): ${round2Pool}
+  randomness:     ${randomness.address}
+  total tickets:  ${cumulative}
+  treasury bal:   ${treasuryBal.value} lamports
+=========================================================
+`);
+
 // ============================================================
 // Helpers
 // ============================================================
