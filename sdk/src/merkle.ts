@@ -8,7 +8,8 @@
 //   - Internal node: keccak256(min(L,R) || max(L,R)) — sorted-pair, so proofs
 //     don't need to encode left/right direction.
 
-import { keccak_256 } from "js-sha3";
+import sha3 from "js-sha3";
+const { keccak_256 } = sha3;
 
 const HASH_LEN = 32;
 

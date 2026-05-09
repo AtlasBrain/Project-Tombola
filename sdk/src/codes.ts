@@ -7,9 +7,14 @@
 // (D-053): the on-chain seed expression also calls hash_leaf, so codes are
 // passed in their human-readable string form to redeem_invite_code_*.
 
-import { randomBytes } from "node:crypto";
-
 import { hashLeaf, buildTree, proofFor } from "./merkle.js";
+
+// Web Crypto is global in Node 20+ and the browser; works without node: imports.
+function randomBytes(n: number): Uint8Array {
+  const arr = new Uint8Array(n);
+  crypto.getRandomValues(arr);
+  return arr;
+}
 
 export const DEFAULT_CODE_BYTE_LEN = 16;
 
