@@ -93,6 +93,44 @@ SESSION_HANDOFF.md           # this file
 programs/raffle/Cargo.toml   # +proptest 1.5 dev-dep
 ```
 
+---
+
+## Post-step-12 deliverable — localnet lifecycle harness (2026-05-09)
+
+`programs/sb-mock/` + `scripts/seed_resolved_pool.ts` + D-066 land a
+fully-offline raffle lifecycle harness:
+
+```bash
+yarn build:local                          # builds raffle.so + sb_mock.so
+yarn validator:local &                    # boots solana-test-validator with sb-mock
+                                          # preloaded at the real Switchboard mainnet
+                                          # ID via --bpf-program (genesis-time inject)
+yarn lifecycle:local                      # full init -> buy -> commit -> settle -> reopen
+```
+
+Three independent guardrails (Cargo feature gate `localnet-mock`,
+`Anchor.toml [workspace] exclude`, script preflight asserting localhost
+RPC) ensure `sb_mock.so` cannot reach mainnet — see D-066 +
+THREAT_MODEL "Known residual risks" row + audit checklist item #11.
+Default `anchor build` does not produce `sb_mock.so`; only
+`yarn build:local` does.
+
+Updated hygiene gate:
+
+```bash
+NO_DNA=1 anchor build                                        # raffle.so only
+yarn build:local                                             # +sb_mock.so
+cargo test -p raffle                                         # 86
+cargo test -p sb-mock --features localnet-mock               # +1 byte-layout = 87 total
+cargo clippy -p raffle -- -D warnings                        # clean
+cargo clippy -p sb-mock --all-targets --all-features -- -D warnings  # clean
+cargo fmt --check
+yarn test:unit                                               # 36/36
+yarn build:ts                                                # tsc clean
+yarn lint                                                    # prettier clean
+yarn validator:local & yarn lifecycle:local                  # exit 0 (full e2e)
+```
+
 ### Open spec items — all resolved
 
 | item | spec ref | status |
