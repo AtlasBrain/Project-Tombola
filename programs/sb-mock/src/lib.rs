@@ -33,19 +33,49 @@ pub mod sb_mock {
     use super::*;
 
     /// Allocates a fresh 408-byte account at `ctx.accounts.randomness` and
-    /// writes the post-reveal `RandomnessAccountData` layout. Stub body for
-    /// Task 1 — the real byte-layout write lands in Task 3.
+    /// writes the post-reveal `RandomnessAccountData` layout.
     pub fn create_randomness(
-        _ctx: Context<CreateRandomness>,
+        ctx: Context<CreateRandomness>,
         seed_slot: u64,
         reveal_slot: u64,
         value: [u8; 32],
     ) -> Result<()> {
-        // Stub body for Task 1/2 — Task 3 fills in the byte-layout write.
-        // Suppress unused-variable warnings without changing the parameter
-        // names (Anchor's #[program] macro mirrors the names into the
-        // generated `instruction::CreateRandomness` struct fields).
-        let _ = (seed_slot, reveal_slot, value);
+        use anchor_lang::system_program;
+
+        // 1. Allocate the 408-byte account, assigning ownership to this program.
+        let lamports = Rent::get()?.minimum_balance(SB_RANDOMNESS_DATA_LEN);
+        let cpi_ctx = CpiContext::new(
+            ctx.accounts.system_program.key(),
+            system_program::CreateAccount {
+                from: ctx.accounts.payer.to_account_info(),
+                to: ctx.accounts.randomness.to_account_info(),
+            },
+        );
+        system_program::create_account(
+            cpi_ctx,
+            lamports,
+            SB_RANDOMNESS_DATA_LEN as u64,
+            ctx.program_id,
+        )?;
+
+        // 2. Write the 408-byte RandomnessAccountData layout (matches
+        //    programs/raffle/tests/common/mod.rs:224 and vrf.rs:17-26).
+        let mut data = ctx.accounts.randomness.try_borrow_mut_data()?;
+        require_eq!(
+            data.len(),
+            SB_RANDOMNESS_DATA_LEN,
+            SbMockError::WrongAccountSize
+        );
+        data[0..8].copy_from_slice(&SB_RANDOMNESS_DISCRIMINATOR);
+        // 8..40 authority — leave zero
+        // 40..72 queue — leave zero
+        // 72..104 seed_slothash — leave zero
+        data[104..112].copy_from_slice(&seed_slot.to_le_bytes());
+        // 112..144 oracle — leave zero
+        data[144..152].copy_from_slice(&reveal_slot.to_le_bytes());
+        data[152..184].copy_from_slice(&value);
+        // 184..280 _ebuf2, 280..408 _ebuf1 — leave zero
+
         Ok(())
     }
 }
