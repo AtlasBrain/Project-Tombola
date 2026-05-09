@@ -655,6 +655,21 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+### D-071 — Operator daemon sweeps every PrivatePool account; no on-chain enrolment, no closeEmpty, no reopen, no retry
+
+- **Decision:** `scripts/run_draw_devnet.ts` now drives both the four public pools AND every `PrivatePool` account it discovers via `getProgramAccounts(dataSize=216)`. The sweep is opt-out (`--no-private` flag) but on by default for the GitHub Actions cron.
+- **Why this scope (and not more):** Private pools have four state transitions where the daemon CAN act, and three where it can't:
+  - **Acts on:** Open+closed+tickets>0 → COMMIT, AwaitingVrf+revealed → SETTLE, AwaitingVrf+1h+no-reveal → log STUCK (no on-chain recovery), Open+still-open / Resolved → no-op.
+  - **Cannot act on:** Open+closed+0-tickets → SKIP. `close_empty_private_pool` requires the creator's signature (state.rs / instruction handler), and the daemon doesn't hold creator keys. Logged so an operator dashboard can surface it.
+  - **Does not exist on chain:** `retry_draw_private` (no equivalent of public's retry path — by spec design, private pools are one-shot). When AwaitingVrf exceeds RETRY_TIMEOUT_SECS the daemon emits a STUCK error and stops. Recovery is human-out-of-band only.
+  - **Does not exist on chain:** `reopen_private_pool` (private pools are one-shot raffles by spec line 57; Resolved is terminal).
+- **What we considered:** (1) maintaining a separate "registered private pool" list that the creator opts into (off-chain registry) — adds infra and an enrolment UX; the program-accounts scan is permissionless and free. (2) Auto-closing empty private pools by impersonating the creator with a "closer" PDA — protocol change, breaks the creator-signer invariant, NOT shipping. (3) Implementing `retry_draw_private` on chain — protocol scope creep; the 1h stuck case is rare enough that human paging is fine.
+- **Decision-pure split:** the state-machine logic lives in `scripts/lib/private_pool_action.ts` (pure function `decidePrivatePoolAction(input) → action`). 13 unit tests cover every branch including boundary conditions. The keeper is the orchestrator that reads the reveal, calls the decider, and dispatches the IO.
+- **Cross-ref:** `state.rs` PoolState codec (Open=0/AwaitingVrf=1/Resolved=2 lines 80-85), `client.commitDrawPrivate` / `client.settleDrawPrivate` (sdk/src/client.ts:494-533), retry-timeout 3600s = `programs/raffle/src/constants.rs`.
+- **Date:** 2026-05-10.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:

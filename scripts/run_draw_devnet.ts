@@ -1,7 +1,9 @@
-// Operator-side draw cycle for the four public pools on devnet.
+// Operator-side draw cycle for the four public pools + every PrivatePool
+// on devnet.
 //
 // Each tick scans every public pool (or the subset selected via --pool-types)
-// and drives any one that's eligible through the next state transition:
+// AND sweeps every PrivatePool account owned by the program (D-071). Each
+// eligible pool is driven through the next state transition:
 //
 //   Open   ─ now ≥ close_time, total_tickets > 0  ─→ COMMIT
 //                (Switchboard.commitIx + raffle.commit_draw_public, same tx)
@@ -35,11 +37,24 @@
 // it reconstructs Randomness from `pool.vrfRequest` (the on-chain pubkey) so
 // commit progress survives a script kill — no on-disk state needed.
 //
+// Private-pool branch (D-071):
+//   Open + closed + tickets > 0    → COMMIT (commit_draw_private + Switchboard)
+//   Open + closed + 0 tickets      → SKIP (closeEmptyPrivatePool requires the
+//                                          creator's signature; daemon can't)
+//   AwaitingVrf + reveal landed    → SETTLE (settle_draw_private, three-way
+//                                            payout to winner/treasury/creator)
+//   AwaitingVrf + 1h elapsed       → STUCK (no retry_draw_private exists in
+//                                            the protocol; logs loudly so the
+//                                            human operator team is paged)
+//   Resolved                       → SKIP (private pools are one-shot, no
+//                                            reopen)
+//
 // Usage:
-//   yarn draw:devnet                       # daemon, 10s tick
+//   yarn draw:devnet                       # daemon, 10s tick (public + private)
 //   yarn draw:devnet -- --interval 30000   # 30s tick (yarn → tsx arg passthrough)
 //   yarn draw:devnet -- --once             # one sweep, exit (cron-friendly)
-//   yarn draw:devnet -- --pool-types 0,1   # only Weekly + Biweekly
+//   yarn draw:devnet -- --pool-types 0,1   # only Weekly + Biweekly (still sweeps private)
+//   yarn draw:devnet -- --no-private       # public only, skip the private sweep
 //   tsx scripts/run_draw_devnet.ts devnet  # raw invocation
 //
 // Env (required):
@@ -89,12 +104,15 @@ import {
   PoolType,
   type PoolTypeValue,
   RaffleClient,
+  PROGRAM_ID,
+  generated,
 } from "../sdk/src/index.js";
 import {
   publicKeyToAddress,
   web3InstructionToKit,
 } from "../sdk/src/switchboard.js";
 import { makeRpc, parseCluster, rpcUrlFor } from "./_helpers.js";
+import { decidePrivatePoolAction } from "./lib/private_pool_action.js";
 
 // ---------------------------------------------------------------------------
 // CLI parsing
@@ -202,6 +220,9 @@ console.log(
     `poolTypes=${POOL_TYPE_FILTER ? [...POOL_TYPE_FILTER].join(",") : "all"}`,
 );
 
+// CLI flag: skip private-pool sweep (e.g. when running a public-only smoke).
+const skipPrivate = process.argv.includes("--no-private");
+
 for (;;) {
   const tickStart = Date.now();
   for (const poolType of [
@@ -217,6 +238,13 @@ for (;;) {
       console.error(
         `[draw] poolType=${poolType} tick failed: ${(e as Error).message}`,
       );
+    }
+  }
+  if (!skipPrivate) {
+    try {
+      await sweepPrivatePools();
+    } catch (e) {
+      console.error(`[draw] private-sweep failed: ${(e as Error).message}`);
     }
   }
   if (onceMode) break;
@@ -439,6 +467,211 @@ async function reopen(poolType: PoolTypeValue, tag: string): Promise<void> {
   });
   const sig = await sendKitTx([ix]);
   console.log(`[draw] ${tag} reopen_public_pool tx=${sig}`);
+}
+
+// ---------------------------------------------------------------------------
+// Private-pool sweep (D-071)
+// ---------------------------------------------------------------------------
+//
+// Public pools live on a fixed cadence (Weekly, Biweekly, Triweekly, Monthly)
+// so we can iterate them by name. Private pools are user-created — we discover
+// them by scanning all PrivatePool accounts owned by the program.
+//
+// Each tick:
+//   - getProgramAccounts(dataSize=PRIVATE_POOL_SIZE) → all private pools
+//   - skip Resolved (one-shot, no reopen for private)
+//   - skip Open + zero-tickets (closeEmpty requires creator signer; daemon
+//     can't perform this, just logs and waits for the creator)
+//   - drive Open+closed → COMMIT, AwaitingVrf+revealed → SETTLE
+//   - AwaitingVrf + 1h elapsed: log "stuck" (no on-chain retry path for
+//     private pools — protocol-level limitation; the human operator team is
+//     the only recovery option)
+
+const PRIVATE_POOL_SIZE = 216n; // 8 disc + 208 fields, verified on devnet
+
+async function sweepPrivatePools(): Promise<void> {
+  const programId = address(PROGRAM_ID);
+  const accounts = (await rpc
+    .getProgramAccounts(programId, {
+      encoding: "base64",
+      filters: [{ dataSize: PRIVATE_POOL_SIZE }],
+    })
+    .send()) as unknown as readonly {
+    pubkey: Address;
+    account: { data: readonly [string, "base64"] };
+  }[];
+
+  if (accounts.length === 0) {
+    console.log(`[draw] private-sweep: 0 pools found`);
+    return;
+  }
+
+  const decoder = generated.getPrivatePoolDecoder();
+  for (const acc of accounts) {
+    const [b64] = acc.account.data;
+    const bytes = Uint8Array.from(Buffer.from(b64, "base64"));
+    let decoded: ReturnType<typeof decoder.decode>;
+    try {
+      decoded = decoder.decode(bytes);
+    } catch (e) {
+      console.warn(
+        `[draw] private-sweep: skip ${short(acc.pubkey)} (decode error: ${(e as Error).message})`,
+      );
+      continue;
+    }
+    try {
+      await tickPrivatePool(acc.pubkey, decoded);
+    } catch (e) {
+      console.error(
+        `[draw] private-sweep: ${short(acc.pubkey)} tick failed: ${(e as Error).message}`,
+      );
+    }
+  }
+}
+
+async function tickPrivatePool(
+  poolAddr: Address,
+  pool: ReturnType<
+    ReturnType<typeof generated.getPrivatePoolDecoder>["decode"]
+  >,
+): Promise<void> {
+  const nowSec = BigInt(Math.floor(Date.now() / 1000));
+  const tag = `priv ${short(poolAddr)}`;
+
+  // Read the revealed value once up-front so the decision is a pure function
+  // of (pool snapshot, reveal, time). The decider then tells us what to do.
+  const vrfReq = optionAddress(pool.vrfRequest) ?? null;
+  const revealedValue =
+    pool.state === 1 && vrfReq !== null
+      ? await tryReadRevealedValue(vrfReq)
+      : null;
+
+  const action = decidePrivatePoolAction({
+    state: pool.state as 0 | 1 | 2,
+    closeTime: pool.closeTime,
+    totalTickets: pool.totalTickets,
+    vrfRequest: vrfReq,
+    revealedValue,
+    nowSec,
+  });
+
+  switch (action.kind) {
+    case "wait":
+    case "skip-resolved":
+      return;
+    case "skip-empty":
+      console.log(
+        `[draw] ${tag} state=Open closed empty → SKIP (creator-only close)`,
+      );
+      return;
+    case "commit":
+      await commitPrivate(poolAddr, pool.totalTickets, tag);
+      return;
+    case "settle":
+      await settlePrivate(
+        poolAddr,
+        pool.totalTickets,
+        pool.creator as Address,
+        // Non-null assertion: the decider only emits "settle" when vrfReq
+        // and revealedValue are both populated.
+        vrfReq!,
+        revealedValue!,
+        tag,
+      );
+      return;
+    case "poll":
+      console.log(
+        `[draw] ${tag} state=AwaitingVrf vrf=${short(action.vrfReq)} → POLL ` +
+          `(${action.secsToTimeout}s to stuck)`,
+      );
+      return;
+    case "stuck":
+      console.error(
+        `[draw] ${tag} STUCK: AwaitingVrf > retry_timeout with no reveal. ` +
+          `Private pools lack retry_draw_private; manual operator action required.`,
+      );
+      return;
+    case "anomaly-no-vrf":
+      console.warn(
+        `[draw] ${tag} state=AwaitingVrf but vrfRequest=None — anomalous`,
+      );
+      return;
+  }
+}
+
+async function commitPrivate(
+  poolAddr: Address,
+  totalTickets: bigint,
+  tag: string,
+): Promise<void> {
+  console.log(
+    `[draw] ${tag} → COMMIT (tickets=${totalTickets}; Switchboard.commitIx bundled)`,
+  );
+
+  // Step 1: create randomness account in its own tx (web3.js, two signers).
+  const randomnessKp = Keypair.generate();
+  const [randomness, createIx] = await Randomness.create(
+    switchboardProgram,
+    randomnessKp,
+    queuePk,
+    operatorKp.publicKey,
+  );
+  const createSig = await sendWeb3Tx([createIx], [operatorKp, randomnessKp]);
+  console.log(
+    `[draw] ${tag} randomness=${short(publicKeyToAddress(randomness.pubkey))} create-tx=${createSig}`,
+  );
+  randomnessCache.set(randomness.pubkey.toBase58(), randomness);
+
+  // Step 2: bundle Switchboard.commitIx + raffle.commit_draw_private.
+  const sbCommitIx: TransactionInstruction = await randomness.commitIx(
+    queuePk,
+    operatorKp.publicKey,
+    undefined,
+  );
+  const raffleCommitIx = await client.commitDrawPrivate({
+    caller: operatorSigner,
+    pool: poolAddr,
+    randomnessAccount: publicKeyToAddress(randomness.pubkey),
+  });
+  const commitSig = await sendKitTx([
+    web3InstructionToKit(sbCommitIx),
+    raffleCommitIx,
+  ]);
+  console.log(`[draw] ${tag} commit-bundle tx=${commitSig}`);
+}
+
+async function settlePrivate(
+  poolAddr: Address,
+  totalTickets: bigint,
+  creator: Address,
+  randomnessAddr: Address,
+  revealedValue: bigint,
+  tag: string,
+): Promise<void> {
+  // winner_id mirrors on-chain: u64 LE from value[0..8], then % total.
+  const winnerId = revealedValue % totalTickets;
+  const { batchPda, batchOwner } = await findWinningBatch(poolAddr, winnerId);
+  const randomness = await getRandomness(randomnessAddr);
+
+  console.log(
+    `[draw] ${tag} → SETTLE winner_id=${winnerId} winner=${short(batchOwner)} batch=${short(batchPda)}`,
+  );
+  const sbRevealIx: TransactionInstruction = await randomness.revealIx(
+    operatorKp.publicKey,
+  );
+  const settleIx = await client.settleDrawPrivate({
+    caller: operatorSigner,
+    pool: poolAddr,
+    winningBatch: batchPda,
+    winner: batchOwner,
+    creator,
+    treasury: treasuryAddr,
+    randomnessAccount: randomnessAddr,
+  });
+  const sig = await sendKitTx([web3InstructionToKit(sbRevealIx), settleIx]);
+  console.log(`[draw] ${tag} settle-bundle tx=${sig}`);
+
+  randomnessCache.delete(addressToBase58(randomnessAddr));
 }
 
 // ---------------------------------------------------------------------------
