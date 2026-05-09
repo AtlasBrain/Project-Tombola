@@ -8,9 +8,15 @@
 // localhost). Refuses to run otherwise. This is guardrail layer 3 of D-066.
 //
 // Usage:
-//   solana-test-validator --reset &
 //   yarn build:local                 # builds raffle.so + sb_mock.so
-//   yarn lifecycle:local
+//   yarn validator:local &           # boots test-validator + preloads sb-mock at the real
+//                                    # Switchboard On-Demand mainnet ID via --bpf-program
+//   yarn lifecycle:local             # runs the orchestrator
+//
+// Why preload? sb-mock declares the real Switchboard mainnet program ID
+// (SBondMDrcV3K4kxZR1HNVT7osZxAHVHgYXL5Ze1oMUv). To install a program at an
+// arbitrary address without owning the matching private key, use solana-
+// test-validator's genesis-time --bpf-program flag (yarn validator:local).
 //
 // Env (optional):
 //   RAFFLE_RPC_URL     override RPC URL (must still be localhost)
@@ -49,23 +55,11 @@ if (!LOCALHOST.test(RPC_URL)) {
 
 const WORKTREE = resolve(process.cwd());
 const RAFFLE_SO = resolve(WORKTREE, "target/deploy/raffle.so");
-const SB_MOCK_SO = resolve(WORKTREE, "target/deploy/sb_mock.so");
 const RAFFLE_KP = resolve(WORKTREE, "target/deploy/raffle-keypair.json");
-const SB_MOCK_KP = resolve(WORKTREE, "target/deploy/sb_mock-keypair.json");
 
 if (!existsSync(RAFFLE_SO)) {
   throw new Error(
     `raffle.so not found at ${RAFFLE_SO}. Run yarn build:local first.`,
-  );
-}
-if (!existsSync(SB_MOCK_SO)) {
-  throw new Error(
-    `sb_mock.so not found at ${SB_MOCK_SO}. Run yarn build:local first.`,
-  );
-}
-if (!existsSync(SB_MOCK_KP)) {
-  throw new Error(
-    `sb_mock-keypair.json not found at ${SB_MOCK_KP}. Run yarn build:local first.`,
   );
 }
 
@@ -92,13 +86,8 @@ console.log(`lifecycle: deployer funded`);
 // ---------- deploy programs (idempotent) ----------
 
 deployIfMissing("raffle", RAFFLE_SO, RAFFLE_KP);
-// Deploy sb-mock using its keypair file (not the hardcoded SBond... address).
-// On localnet the raffle program does not validate the sb-mock program ID, only
-// the randomness *account* key committed at commit_draw. The SBond... declare_id
-// is the real Switchboard mainnet ID; deploying at that address requires the
-// matching private key which we do not have. sb_mock-keypair.json is the correct
-// signer for localnet deployment.
-deployIfMissing("sb-mock", SB_MOCK_SO, SB_MOCK_KP);
+const SB_MOCK_PROGRAM_ID = "SBondMDrcV3K4kxZR1HNVT7osZxAHVHgYXL5Ze1oMUv";
+verifySbMockPreloaded(SB_MOCK_PROGRAM_ID);
 
 // ---------- initialize_protocol (idempotent) ----------
 
@@ -260,4 +249,27 @@ function deployIfMissing(label: string, soPath: string, idHint: string): void {
       `deploy[${label}]: solana program deploy exited with status ${result.status}`,
     );
   }
+}
+
+/**
+ * Asserts that sb-mock is already loaded at the real Switchboard On-Demand
+ * mainnet program ID via solana-test-validator's --bpf-program flag. Genesis-
+ * time preload is the only way to install a program at an arbitrary address
+ * without owning the matching private key (D-066).
+ */
+function verifySbMockPreloaded(programId: string): void {
+  const out = execSync(
+    `solana program show ${programId} --url ${RPC_URL} 2>&1 || true`,
+    { encoding: "utf-8" },
+  );
+  if (!out.includes("Program Id:")) {
+    throw new Error(
+      `sb-mock not loaded at ${programId} on the running validator.\n` +
+        `Boot the validator with the genesis-time preload:\n` +
+        `  yarn validator:local\n` +
+        `which expands to:\n` +
+        `  solana-test-validator --reset --quiet --bpf-program ${programId} target/deploy/sb_mock.so`,
+    );
+  }
+  console.log(`verify[sb-mock]: preloaded at ${programId}`);
 }

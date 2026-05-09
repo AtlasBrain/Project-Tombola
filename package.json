@@ -13,6 +13,7 @@
     "codegen": "tsx scripts/codegen.ts",
     "build:ts": "tsc -p tsconfig.json --noEmit",
     "build:local": "NO_DNA=1 anchor build && cargo build-sbf --manifest-path programs/sb-mock/Cargo.toml --features localnet-mock",
+    "validator:local": "solana-test-validator --reset --quiet --bpf-program SBondMDrcV3K4kxZR1HNVT7osZxAHVHgYXL5Ze1oMUv target/deploy/sb_mock.so",
     "test:unit": "vitest run --config vitest.config.ts",
     "test:smoke": "RAFFLE_DEVNET_SMOKE=1 vitest run --config vitest.config.ts tests/surfpool_smoke.test.ts",
     "deploy:devnet": "tsx scripts/deploy.ts devnet",
