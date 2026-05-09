@@ -3,15 +3,15 @@ package_manager = "yarn"
 
 # Exclude sb-mock from Anchor's program-discovery scan so that
 # `anchor build` does NOT produce target/deploy/sb_mock.so without the
-# `localnet-mock` feature. Anchor 1.0.2 scans programs/* for declare_id!
-# regardless of Cargo workspace membership; this exclude is the only way
-# to opt out.
+# `localnet-mock` feature (D-066, guardrail layer 2). Anchor 1.0.2 scans
+# programs/* for declare_id! regardless of Cargo workspace membership;
+# this exclude is the only way to opt out.
 #
-# Use `yarn build:local` to build BOTH raffle.so AND sb_mock.so:
+# sb-mock is exercised only by its own byte-layout drift test
+# (programs/sb-mock/tests/test_byte_layout.rs). Build it via:
 #   yarn build:local
-# which expands to:
-#   NO_DNA=1 anchor build  (raffle only; sb-mock excluded)
-#   cargo build-sbf --manifest-path programs/sb-mock/Cargo.toml --features localnet-mock
+# which runs `anchor build` (raffle.so) + `cargo build-sbf --features
+# localnet-mock` (sb_mock.so) for the test harness.
 [workspace]
 exclude = ["programs/sb-mock"]
 

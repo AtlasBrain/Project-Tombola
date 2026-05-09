@@ -95,25 +95,42 @@ programs/raffle/Cargo.toml   # +proptest 1.5 dev-dep
 
 ---
 
-## Post-step-12 deliverable — localnet lifecycle harness (2026-05-09)
+## Post-step-12 deliverable — sb-mock byte-layout drift detector (2026-05-09)
 
-`programs/sb-mock/` + `scripts/seed_resolved_pool.ts` + D-066 land a
-fully-offline raffle lifecycle harness:
+`programs/sb-mock/` + D-066 land a **byte-layout regression detector** for
+the `vrf.rs` raw-bytes parser. A new Anchor program declares the real
+Switchboard On-Demand mainnet ID and exposes a single `create_randomness`
+instruction that writes the canonical 408-byte `RandomnessAccountData`
+layout. The accompanying LiteSVM test
+(`programs/sb-mock/tests/test_byte_layout.rs`) loads `sb_mock.so` in-process,
+calls the instruction with deterministic args, and asserts byte-for-byte
+equivalence with the existing `mock_switchboard_randomness` helper. If
+either drifts, the test fails.
 
 ```bash
-yarn build:local                          # builds raffle.so + sb_mock.so
-yarn validator:local &                    # boots solana-test-validator with sb-mock
-                                          # preloaded at the real Switchboard mainnet
-                                          # ID via --bpf-program (genesis-time inject)
-yarn lifecycle:local                      # full init -> buy -> commit -> settle -> reopen
+yarn build:local                                # builds raffle.so + sb_mock.so
+cargo test -p sb-mock --features localnet-mock  # runs the drift test
 ```
 
-Three independent guardrails (Cargo feature gate `localnet-mock`,
-`Anchor.toml [workspace] exclude`, script preflight asserting localhost
-RPC) ensure `sb_mock.so` cannot reach mainnet — see D-066 +
-THREAT_MODEL "Known residual risks" row + audit checklist item #11.
-Default `anchor build` does not produce `sb_mock.so`; only
-`yarn build:local` does.
+Two independent guardrails ensure `sb_mock.so` cannot reach mainnet:
+
+1. **Cargo feature gate** `localnet-mock` is off by default. Default
+   `cargo build` / `anchor build` produces no `sb_mock.so`. The artifact
+   exists only when `yarn build:local` is run, and is consumed only by the
+   in-process LiteSVM test.
+2. **Anchor.toml `[workspace] exclude = ["programs/sb-mock"]`** — Anchor's
+   program-discovery scan never sees sb-mock. `anchor deploy --provider.cluster
+   <any>` cannot include it.
+
+See D-066 + `THREAT_MODEL.md` "Known residual risks" row + audit checklist
+item #11.
+
+**End-to-end lifecycle on localnet** (init → buy → display) is provided by
+the [tombola-frontend](https://github.com/AtlasBrain/tombola-frontend) repo
+(`scripts/reset-localnet.sh` + `scripts/init_pools_local.mts` +
+`scripts/buy_test_ticket.mts`); **settle/reveal validation** runs on devnet
+via `RAFFLE_DEVNET_SMOKE=1 yarn test:smoke` (unblocked once devnet SOL is
+available — see "Resuming the devnet smoke test" below).
 
 Updated hygiene gate:
 
@@ -128,7 +145,6 @@ cargo fmt --check
 yarn test:unit                                               # 36/36
 yarn build:ts                                                # tsc clean
 yarn lint                                                    # prettier clean
-yarn validator:local & yarn lifecycle:local                  # exit 0 (full e2e)
 ```
 
 ### Open spec items — all resolved

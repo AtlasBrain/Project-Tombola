@@ -2,8 +2,8 @@
 
 **Date:** 2026-05-09
 **Author:** AtlasBrain
-**Status:** Approved (user thumbs-up 2026-05-09 on Sections 1–8)
-**Implements:** D-066 (to be appended to DESIGN_DECISIONS.md during implementation)
+**Status:** **DOWNSIZED** (2026-05-09). Originally approved as a full localnet lifecycle harness; downscoped to byte-layout drift detector only after the [tombola-frontend](https://github.com/AtlasBrain/tombola-frontend) overlap analysis surfaced (a) an existing localnet UI-dev workflow in the frontend repo and (b) Phantom's incompatibility with localhost RPC. The orchestrator (`scripts/seed_resolved_pool.ts`) and the `validator:local` / `lifecycle:local` yarn scripts described in Sections 4–7 below were dropped. The implemented scope is: `programs/sb-mock/` (program + Cargo manifest + src/lib.rs) plus `programs/sb-mock/tests/test_byte_layout.rs` (the drift detector) plus `Anchor.toml [workspace] exclude` plus `yarn build:local`. See D-066 in `DESIGN_DECISIONS.md` for the as-shipped record. The original sections below are preserved for historical reference.
+**Implements:** D-066 in DESIGN_DECISIONS.md
 **Branch:** `claude/charming-montalcini-fc6020`
 
 ---
