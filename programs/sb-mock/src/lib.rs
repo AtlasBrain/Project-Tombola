@@ -19,13 +19,13 @@ use anchor_lang::prelude::*;
 
 declare_id!("SBondMDrcV3K4kxZR1HNVT7osZxAHVHgYXL5Ze1oMUv");
 
-/// 408-byte total `RandomnessAccountData` size that `programs/raffle/src/vrf.rs`
-/// parses. See vrf.rs:17-26 for the field layout.
-pub const SB_RANDOMNESS_ACCOUNT_LEN: usize = 408;
-
 /// Discriminator emitted at offset 0..8 of every Switchboard On-Demand
-/// `RandomnessAccountData` account. Matches `vrf.rs::SB_RANDOMNESS_DISCRIMINATOR`.
-pub const SB_DISCRIMINATOR: [u8; 8] = [10, 66, 229, 135, 220, 239, 217, 114];
+/// `RandomnessAccountData` account. Mirrors `programs/raffle/src/vrf.rs:32`.
+pub const SB_RANDOMNESS_DISCRIMINATOR: [u8; 8] = [10, 66, 229, 135, 220, 239, 217, 114];
+
+/// 408-byte total `RandomnessAccountData` size that `programs/raffle/src/vrf.rs`
+/// parses. See vrf.rs:17-26 for the field layout. Mirrors vrf.rs:33.
+pub const SB_RANDOMNESS_DATA_LEN: usize = 408;
 
 #[cfg(feature = "localnet-mock")]
 #[program]

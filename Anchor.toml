@@ -2,9 +2,14 @@
 package_manager = "yarn"
 
 # Exclude sb-mock from Anchor's program-discovery scan so that
-# `anchor build` does not produce target/deploy/sb_mock.so without
-# the `localnet-mock` feature. Build the mock directly via:
+# `anchor build` does NOT produce target/deploy/sb_mock.so without the
+# `localnet-mock` feature. Anchor 1.0.2 scans programs/* for declare_id!
+# regardless of Cargo workspace membership; this exclude is the only way
+# to opt out.
+#
+# Build the mock directly via:
 #   cargo build-sbf --manifest-path programs/sb-mock/Cargo.toml --features localnet-mock
+# TODO(Task 4): the above will be wrapped by a `yarn build:local` script.
 [workspace]
 exclude = ["programs/sb-mock"]
 
