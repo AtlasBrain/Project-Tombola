@@ -37,10 +37,15 @@ pub mod sb_mock {
     /// Task 1 — the real byte-layout write lands in Task 3.
     pub fn create_randomness(
         _ctx: Context<CreateRandomness>,
-        _seed_slot: u64,
-        _reveal_slot: u64,
-        _value: [u8; 32],
+        seed_slot: u64,
+        reveal_slot: u64,
+        value: [u8; 32],
     ) -> Result<()> {
+        // Stub body for Task 1/2 — Task 3 fills in the byte-layout write.
+        // Suppress unused-variable warnings without changing the parameter
+        // names (Anchor's #[program] macro mirrors the names into the
+        // generated `instruction::CreateRandomness` struct fields).
+        let _ = (seed_slot, reveal_slot, value);
         Ok(())
     }
 }
@@ -50,9 +55,10 @@ pub mod sb_mock {
 pub struct CreateRandomness<'info> {
     /// Fresh keypair-signed account; allocated within the handler via a
     /// `system_program::create_account` CPI (Anchor's `init` macro can't
-    /// set a custom owner on non-PDA accounts).
+    /// set a custom owner on non-PDA accounts). Must be a signer because
+    /// system_program::create_account requires the new account to sign.
     /// CHECK: created and validated within the handler.
-    #[account(mut)]
+    #[account(mut, signer)]
     pub randomness: UncheckedAccount<'info>,
     #[account(mut)]
     pub payer: Signer<'info>,

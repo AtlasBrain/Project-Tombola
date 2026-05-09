@@ -64,17 +64,16 @@ fn create_randomness_writes_canonical_layout() {
         program_id: SB_MOCK_PROGRAM_ID,
         accounts: accounts.to_account_metas(None),
         data: sb_mock::instruction::CreateRandomness {
-            _seed_slot: seed_slot,
-            _reveal_slot: reveal_slot,
-            _value: value,
+            seed_slot,
+            reveal_slot,
+            value,
         }
         .data(),
     };
 
     let msg = Message::new_with_blockhash(&[ix], Some(&payer.pubkey()), &svm.latest_blockhash());
-    // randomness is writable but not a signer in the current stub (UncheckedAccount #[account(mut)]).
-    // Task 3 will add is_signer=true via AccountMeta when the system-program CPI is wired up.
-    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&payer]).unwrap();
+    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&payer, &randomness])
+        .unwrap();
     svm.send_transaction(tx).expect("create_randomness");
 
     let acc: Account = svm
