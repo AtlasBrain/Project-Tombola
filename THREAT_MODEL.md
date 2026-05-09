@@ -77,6 +77,7 @@ launch under the trust model above:
 | **Ticket-batch DoS via micro-buys** | An attacker buying single tickets to spam the batch list could drive the off-chain "find winning batch" scan up to ~150ms at 10k batches (per `test_10k_stress` measurement). | Sub-second is fine; the cost is dominated by RPC round-trips, not on-chain computation. Settle itself remains O(1). For >100k batches, an indexer is recommended (out of scope for v1). |
 | **`vrf_paid` shortfall absorbed by commit caller** (D-030) | If `VRF_COST_LAMPORTS` exceeds the pot's accumulated protocol-fee at commit time (only possible for tiny pools), the commit caller is reimbursed less than the actual Switchboard cost. | Sub-1-SOL pools are vanishingly rare; the gap is at most ~0.001 SOL. Public pools with the spec-mandated weekly close cadence will accumulate enough fee long before commit. Documented in D-030. |
 | **Single-signer treasury spends post-launch** | Until `solana program set-upgrade-authority` rotates the treasury to the multisig, the deployer wallet temporarily controls treasury inflows but NOT outflows (the program never authorises a treasury transfer). | The deployer wallet has no on-chain power except calling `initialize_protocol` once. Post-init it's effectively a no-op until rotation. D-009 mandates rotation pre-launch. |
+| **Test-only `sb-mock` program shipped to mainnet** (D-066) | Critical-if-shipped — sb-mock would let any caller fabricate "revealed" Switchboard randomness, breaking VRF integrity for every pool. | Two independent guardrails each block release independently: (1) Cargo feature `localnet-mock` off by default — default `cargo build` / `anchor build` produces no `sb_mock.so`, and the artifact (when built) is consumed only by the in-process LiteSVM byte-layout test; (2) `[workspace] exclude = ["programs/sb-mock"]` in `Anchor.toml` — Anchor knows nothing about sb-mock, cannot include it in any cluster deploy. Audit checklist line item #11 verifies `target/deploy/sb_mock.so` is absent before any production release. Residual = Negligible. |
 
 ---
 
@@ -94,7 +95,8 @@ Reviewers should verify, in order:
 8. ✅ TS SDK matches on-chain seeds — `yarn test:unit` (cross-check vs `web3.js` v1).
 9. ✅ Coverage report — read `coverage/SUMMARY.md` for the SBF-instrumentation caveat + per-handler test mapping.
 10. ⏳ Treasury multisig rotation — pre-mainnet only; not required for devnet/audit.
+11. ⏳ **Pre-release artifact scan** — confirm `target/deploy/sb_mock.so` is ABSENT after `NO_DNA=1 anchor build` from a clean `target/deploy/`. Per D-066, sb-mock is a localnet-only test program; its presence in any production build artifact is a release blocker. Verify the `[workspace] exclude` block in `Anchor.toml` is intact.
 
 ---
 
-**Last updated:** 2026-05-08, end of step 12.
+**Last updated:** 2026-05-09, post-step-12 (D-066 byte-layout drift detector landed).
