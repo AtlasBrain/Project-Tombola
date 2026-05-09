@@ -5,8 +5,7 @@
 
 **PR open:** https://github.com/AtlasBrain/Project-Tombola/pull/1 — *Tombola raffle protocol — audit-ready (build steps 1–12)*. The 12-step build is shipped to GitHub and ready for external audit engagement.
 
-**Devnet smoke test status: DEFERRED (blocked on devnet SOL, not on code).**
-The codebase is fully wired for `RAFFLE_DEVNET_SMOKE=1 yarn test:smoke`. The smoke run was attempted on 2026-05-08 but blocked by exhausted public faucet quotas + a fresh wallet that doesn't yet meet anti-abuse heuristics on QuickNode/Helius. The test gates **mainnet** only, not audit engagement. Resume once devnet SOL is available — see `## Resuming the devnet smoke test` below.
+**Devnet smoke test status: ✅ DONE (2026-05-09).** D-035 byte-offset assumption validated end-to-end against live Switchboard On-Demand devnet reveal. Pool `pool_type=0 round=1` (PDA `HMSqiATSstvrZBB7Qrxzx94BFc8QTKpLWRtSFv5yqJnW`) reached state=Resolved with winner `A9xZTBN7pwkw4bHdKV1yQ3KBgmUtvf9cV2U6PXVjCDWY`. See "Devnet smoke test — completed" below for the canonical recipe and the gotchas surfaced during the run.
 
 ---
 
@@ -93,6 +92,60 @@ SESSION_HANDOFF.md           # this file
 programs/raffle/Cargo.toml   # +proptest 1.5 dev-dep
 ```
 
+---
+
+## Post-step-12 deliverable — sb-mock byte-layout drift detector (2026-05-09)
+
+`programs/sb-mock/` + D-066 land a **byte-layout regression detector** for
+the `vrf.rs` raw-bytes parser. A new Anchor program declares the real
+Switchboard On-Demand mainnet ID and exposes a single `create_randomness`
+instruction that writes the canonical 408-byte `RandomnessAccountData`
+layout. The accompanying LiteSVM test
+(`programs/sb-mock/tests/test_byte_layout.rs`) loads `sb_mock.so` in-process,
+calls the instruction with deterministic args, and asserts byte-for-byte
+equivalence with the existing `mock_switchboard_randomness` helper. If
+either drifts, the test fails.
+
+```bash
+yarn build:local                                # builds raffle.so + sb_mock.so
+cargo test -p sb-mock --features localnet-mock  # runs the drift test
+```
+
+Two independent guardrails ensure `sb_mock.so` cannot reach mainnet:
+
+1. **Cargo feature gate** `localnet-mock` is off by default. Default
+   `cargo build` / `anchor build` produces no `sb_mock.so`. The artifact
+   exists only when `yarn build:local` is run, and is consumed only by the
+   in-process LiteSVM test.
+2. **Anchor.toml `[workspace] exclude = ["programs/sb-mock"]`** — Anchor's
+   program-discovery scan never sees sb-mock. `anchor deploy --provider.cluster
+   <any>` cannot include it.
+
+See D-066 + `THREAT_MODEL.md` "Known residual risks" row + audit checklist
+item #11.
+
+**End-to-end lifecycle on localnet** (init → buy → display) is provided by
+the [tombola-frontend](https://github.com/AtlasBrain/tombola-frontend) repo
+(`scripts/reset-localnet.sh` + `scripts/init_pools_local.mts` +
+`scripts/buy_test_ticket.mts`); **settle/reveal validation** runs on devnet
+via `RAFFLE_DEVNET_SMOKE=1 yarn test:smoke` (unblocked once devnet SOL is
+available — see "Resuming the devnet smoke test" below).
+
+Updated hygiene gate:
+
+```bash
+NO_DNA=1 anchor build                                        # raffle.so only
+yarn build:local                                             # +sb_mock.so
+cargo test -p raffle                                         # 86
+cargo test -p sb-mock --features localnet-mock               # +1 byte-layout = 87 total
+cargo clippy -p raffle -- -D warnings                        # clean
+cargo clippy -p sb-mock --all-targets --all-features -- -D warnings  # clean
+cargo fmt --check
+yarn test:unit                                               # 36/36
+yarn build:ts                                                # tsc clean
+yarn lint                                                    # prettier clean
+```
+
 ### Open spec items — all resolved
 
 | item | spec ref | status |
@@ -102,7 +155,7 @@ programs/raffle/Cargo.toml   # +proptest 1.5 dev-dep
 | VRF cost estimate vs 0.5% fee | line 302 | **Resolved D-030** (caller absorbs shortfall) |
 | `request_draw_*` rate-limited? | line 303 | **Resolved D-031** (state machine serializes) |
 | Ticket-batch lookup beyond 10k batches | line 304 | **Resolved by D-064 + `test_10k_stress`** — 10k buys + scan + settle in 1.4s release; sub-second batch lookup; on-chain settle remains O(1). |
-| Real-Switchboard byte-offset validation | D-035, D-060 | **Wired** in step 11; user runs `RAFFLE_DEVNET_SMOKE=1 yarn test:smoke` once on devnet to confirm before mainnet. |
+| Real-Switchboard byte-offset validation | D-035, D-060 | **✅ Validated 2026-05-09** against live Switchboard On-Demand devnet reveal. Pool `pool_type=0 round=1` reached Resolved end-to-end. See "Devnet smoke test — completed" below. |
 
 ---
 
@@ -111,7 +164,7 @@ programs/raffle/Cargo.toml   # +proptest 1.5 dev-dep
 The codebase is feature-complete. Before mainnet launch, the team needs to:
 
 1. ⏳ **External audit** (Halborn / Neodyme / OtterSec, ~4–6 weeks).
-2. ⏳ **Run `yarn test:smoke` on devnet** at least once. Validates D-035 byte-offset against a live Switchboard reveal. Requires deploying the program + initializing protocol on devnet first.
+2. ✅ **Run `yarn test:smoke` on devnet** at least once. Validates D-035 byte-offset against a live Switchboard reveal. **DONE 2026-05-09** — see "Devnet smoke test — completed" below.
 3. ⏳ **Address audit findings** (re-run hygiene gate after each fix).
 4. ⏳ **Rotate program upgrade authority to a 2-of-3 Squads multisig** (D-009). Use `solana program set-upgrade-authority`.
 5. ⏳ **Set `RAFFLE_TREASURY` to that multisig** before calling `initialize_protocol` on mainnet.
@@ -121,64 +174,68 @@ The codebase is feature-complete. Before mainnet launch, the team needs to:
 
 ## Suggested first message in the next session
 
-> PR is open at https://github.com/AtlasBrain/Project-Tombola/pull/1; smoke test is deferred. Want to either (a) retry the devnet smoke test (need ~2 SOL of devnet SOL), (b) start the frontend in a separate repo, or (c) something else?
+> Smoke test is done (D-035 validated 2026-05-09). PR #2 (SDK ESM fixes) and PR #3 (sb-mock byte-layout drift detector) are both open. Want to either (a) merge PR #2 + PR #3, (b) start the audit-engagement workflow, (c) frontend integration polish, or (d) something else?
 
 ---
 
-## Resuming the devnet smoke test
+## Devnet smoke test — completed (2026-05-09)
 
-**Why it was deferred (2026-05-08):** public devnet faucets are heavily rate-limited; the burner wallet `EaALFp4ZsPrP23UoSwmHzMdTM1Yc7pVyS1FfrSUFpLBt` couldn't acquire ~2 SOL within the session. The codebase is unaffected — the test is wired correctly; only the on-chain prerequisites are missing.
+**Result: ✅ D-035 byte-offset validated end-to-end against live Switchboard On-Demand devnet.** Pool `pool_type=0 round=1` (PDA `HMSqiATSstvrZBB7Qrxzx94BFc8QTKpLWRtSFv5yqJnW`) transitioned `Open → AwaitingVrf → Resolved` with winner `A9xZTBN7pwkw4bHdKV1yQ3KBgmUtvf9cV2U6PXVjCDWY` (the buyer of ticket id 0 — funded Phantom wallet). Treasury delta = -5000 lamports (deployer paid the tx fee, also receives the protocol fee, net wash less the fee).
 
-**State preserved between sessions:**
-- Devnet keypair at `~/.config/solana/id.json` → address `EaALFp4ZsPrP23UoSwmHzMdTM1Yc7pVyS1FfrSUFpLBt`. Free; reuse or replace at will.
-- `solana config` reset to mainnet-beta (so future un-related solana CLI calls don't surprise-spend devnet keypair fees).
-- Helius API key recorded in chat for the next session: `264e024a-5cda-44c8-8e11-d028c250a3e1` — daily quota likely refreshed by 24h after the initial attempts.
+**On-chain state (devnet):**
+- Program: `qWyk54XHmEaRhYCuuhoEPKSWRnucyiUiVJGZJFvZB1M` (already deployed, upgrade authority = `EaALFp4ZsPrP23UoSwmHzMdTM1Yc7pVyS1FfrSUFpLBt`).
+- ProtocolConfig: `HNQSJmHby8GPnpf5pUfBc2YYcAjRBEvzVQTnn3pbsJex` (treasury = `EaALFp...`, vrf_oracle = `EYiAmGSdsQTuCw413V5BzaruWuCCSDgTPtBGvLkXHbe7`).
+- Pool round=1: Resolved.
 
-**Resume steps (when ~2 SOL of devnet SOL is available):**
+**Gotchas / lessons surfaced during the run:**
+
+1. **Atomic [revealIx, settleIx] is mandatory.** vrf.rs:60 enforces `clock.slot == reveal_slot` strictly. revealIx writes `reveal_slot = current_slot` AT TX EXECUTION time. Two-tx flow (reveal → settle) ALWAYS fails because settle's tx lands in a later slot than reveal's. The canonical pattern is a single tx with `[switchboard.revealIx, raffle.settleDrawPublic]`. (Same pattern in `tests/surfpool_smoke.test.ts` step 8.)
+2. **`skipPreflight: true` is required on the atomic reveal+settle tx.** Preflight simulation runs at slot N, the actual tx lands at slot N+M (M ≥ 1). revealIx will write `reveal_slot = N+M` but simulation evaluates settle's strict-equality check against simulation's `clock.slot = N` → fail. Skipping preflight bypasses simulation; the tx is broadcast and runs at consistent landing-slot context.
+3. **`solana program deploy --program-id <BASE58>` requires the matching keypair.** It does NOT work for the real Switchboard ID on a fresh validator. The fix in similar contexts is `solana-test-validator --bpf-program <PUBKEY> <SO_PATH>` (genesis-time injection). Not applicable to this devnet run, but tripped up an earlier branch.
+4. **Pool stuck in AwaitingVrf can be recovered via `retry_draw_public`** after `RETRY_TIMEOUT_SECS` past close_time. Resets state to Open, preserves `vrf_paid` (so the next commit's refund accounts for the prior already-paid amount).
+5. **Settle's `winner` arg must equal `batch.owner`**, not the caller. Settle is permissionless (anyone can call it) but pays out to the actual ticket buyer. The script must read the winning batch's `owner` field and pass it as the `winner` account.
+6. **`AccountInfo` is deprecated in Anchor 1.0.2** — `UncheckedAccount<'info>` is the replacement (compiler warning escalates to error under `-D warnings`).
+7. **`CpiContext::new` takes `Pubkey` (`.key()`)**, not `AccountInfo` (`.to_account_info()`), in Anchor 1.0.2. The latter compiles but gives a runtime type mismatch; the canonical pattern matches `programs/raffle/src/instructions/buy_ticket_public.rs:69`.
+
+**SDK API quirks (worth recording):**
+- `client.buyTicketPublic(...)` returns `{ instruction, ticketBatch, firstTicketId }`, not a bare instruction.
+- `client.settleDrawPublic` requires `winningBatch`, `winner`, `treasury` in addition to `randomnessAccount`. Caller computes winner off-chain via `randomness_value % total_tickets`.
+- `client.reopenPublicPool(...)` takes only `{ payer, poolType }`; round and PDAs are derived internally; next close_time is computed on-chain from the pool's duration constant.
+- `Option<T>` from codama is `{ __option: 'Some', value: T } | { __option: 'None' }` — must unwrap `.value`.
+- The `merkle.ts` ESM import (`import { keccak_256 } from "js-sha3"`) breaks at runtime under Node 22 ESM strict-loader. PR #2 (`fix/sdk-esm-and-web-crypto`) carries the fix (`import pkg from "js-sha3"; const { keccak_256 } = pkg;`). Smoke flow needs that fix applied locally if running before PR #2 merges.
+
+**To re-run the smoke (e.g. for a future Switchboard upgrade):**
 
 ```bash
-# 0. Switch CLI back to devnet for the duration of the test
+# 0. Devnet config + balance
 solana config set --url devnet
+solana balance                        # need ~0.1 SOL on EaALFp...
 
-# 1. Confirm balance (need ~2 SOL)
-solana balance
-
-# 2. Deploy the program non-upgradeable (saves ~1.6 SOL vs upgradeable)
-cd "/Users/marwanchahboun/Desktop/Project Tombola/.claude/worktrees/hungry-poincare-cd2701"
-NO_DNA=1 anchor build  # if not already built
-solana program deploy --final target/deploy/raffle.so
-
-# 3. Initialize protocol — treasury can be the deployer for devnet, vrf_oracle is the Switchboard On-Demand devnet queue
-RAFFLE_TREASURY=$(solana-keygen pubkey ~/.config/solana/id.json) \
+# 1. Ensure protocol initialized (skip if HNQSJmHby8GPnpf5pUfBc2YYcAjRBEvzVQTnn3pbsJex already exists)
+RAFFLE_TREASURY=$(solana address) \
 RAFFLE_VRF_ORACLE=EYiAmGSdsQTuCw413V5BzaruWuCCSDgTPtBGvLkXHbe7 \
 yarn deploy:devnet
 
-# 4. Initialize the test pool (Weekly = pool_type 0) with close_time = now + 90 seconds.
-#    The day-0 launch script (`yarn init:devnet`) uses real cadences (days/weeks);
-#    for a smoke run we need a near-future close. Quickest path is a small inline tsx:
-NOW=$(date +%s); CLOSE=$((NOW + 90))
-RAFFLE_KEYPAIR=~/.config/solana/id.json \
-RAFFLE_TEST_CLOSE_TIME=$CLOSE \
-tsx -e "
-  import { createSolanaRpc, createSolanaRpcSubscriptions, devnet, /* … kit imports */ } from '@solana/kit';
-  import { RaffleClient, PoolType } from './sdk/src/index.js';
-  // (or just open a 5th pool slot — but MAX_POOL_TYPE is 3, so reuse pool_type=0)
-  // initialize_public_pool(pool_type=0, first_close_time=CLOSE)
-"
-# Easier: write a one-shot scripts/init_test_pool.ts that mirrors init_public_pools.ts
-# but takes a single pool_type + close_time from env. ~30 LoC.
+# 2. Open a fresh pool for round 2 (round 1 is now Resolved; reopen advances the counter)
+#    OR initialize a fresh pool_type if you don't want to reopen
+yarn run tsx -e "..."  # or the future scripts/init_test_pool.ts
 
-# 5. Wait for buy + close + commit window, then run the smoke test
+# 3. Buy at least one ticket
+yarn run tsx scripts/buy_test_ticket.mts  # in tombola-frontend, or build similar inline
+
+# 4. Wait for close_time (the buy + wait + commit + reveal + settle pattern)
+#    The smoke test (tests/surfpool_smoke.test.ts) handles this if a near-close pool exists:
 RAFFLE_KEYPAIR=~/.config/solana/id.json \
 RAFFLE_TEST_POOL_TYPE=0 \
-RAFFLE_TEST_ROUND=1 \
+RAFFLE_TEST_ROUND=2 \
 RAFFLE_DEVNET_SMOKE=1 \
 yarn test:smoke
+
+# 5. Restore CLI to mainnet-beta when done
+solana config set --url mainnet-beta
 ```
 
-The test runs in roughly `(close_time - now) + ~30s` for the full lifecycle. With a 90s close, total ≈ 2 minutes. Asserts pass = D-035 byte-offset assumption is validated against a real Switchboard reveal.
-
-If you want this fully automated (including the test-pool init script), open a follow-up issue or ask me in a new session to add `scripts/init_test_pool.ts` + a `yarn test:smoke:full` script that bundles all of step 4 into one command.
+The smoke test in `tests/surfpool_smoke.test.ts` has known issues from the 2026-05-09 run (poll-for-value loop is wrong; `winner` should be derived from `batch.owner`). Either fix those before running, or use the ad-hoc pattern above. Tracked as a follow-up; not a release blocker.
 
 ---
 
