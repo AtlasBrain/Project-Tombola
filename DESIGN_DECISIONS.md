@@ -595,7 +595,7 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
-### D-066 — Operator-side draw cycle is a single daemon script (`scripts/run_draw_devnet.ts`), one transition per pool per tick
+### D-067 — Operator-side draw cycle is a single daemon script (`scripts/run_draw_devnet.ts`), one transition per pool per tick
 
 - **Decision:** The off-chain operator surface is one TypeScript daemon. Each tick reads on-chain pool state for the four public pool types and submits *at most one* state-machine transition per pool. Transitions are atomic txs; the script never tries to drive a pool through more than one edge in a single tick.
 - **What we considered:** (1) a per-pool-type process supervised externally; (2) a long-lived state machine in memory that walks each pool through the full lifecycle inside one tick; (3) the chosen single-script-per-tick model.
@@ -606,7 +606,7 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
-### D-067 — Settle bundles `Switchboard.revealIx` + `raffle.settle_draw_public` in the **same tx** to satisfy the `clock_slot == reveal_slot` strict-equality check
+### D-068 — Settle bundles `Switchboard.revealIx` + `raffle.settle_draw_public` in the **same tx** to satisfy the `clock_slot == reveal_slot` strict-equality check
 
 - **Decision:** The operator script always submits Switchboard's reveal instruction and the raffle's `settle_draw_public` instruction together as instructions 1 and 2 of a single Kit-built transaction. There is no "reveal first, settle later" two-tx variant.
 - **Why:** `programs/raffle/src/vrf.rs:60` enforces `clock_slot == reveal_slot` strictly. The randomness `value` is fresh *only in the slot it was written*; in the very next slot, `read_revealed_value` reverts with `RandomnessNotReady`. Bundling reveal + settle in one tx collapses both to the same `Clock::get()?.slot`, eliminating the freshness window entirely.
@@ -617,7 +617,7 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
-### D-068 — Zero-ticket pools take a fast-path commit (no Switchboard interaction); placeholder `randomness_account` is the SystemProgram address
+### D-069 — Zero-ticket pools take a fast-path commit (no Switchboard interaction); placeholder `randomness_account` is the SystemProgram address
 
 - **Decision:** When `pool.total_tickets == 0` at close, the operator submits `commit_draw_public` *alone* (no `Randomness.create`, no Switchboard `commitIx`). The `randomness_account` argument is the SystemProgram pubkey (`11111111111111111111111111111111`) because the on-chain handler ignores the field on this branch.
 - **Why this is safe:** `programs/raffle/src/instructions/commit_draw_public.rs:51–60` short-circuits when `total_tickets == 0` — it sets `state = Resolved`, `winner = None`, `vrf_request = None`, `vrf_paid = 0`, and returns without ever reading or writing `randomness_account`. The `UncheckedAccount` constraint in the accounts struct doesn't validate the pubkey beyond requiring it be passed.
@@ -628,7 +628,7 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
-### D-069 — AwaitingVrf restart-recovery uses on-chain `pool.vrf_request` + `new Randomness(...)`; no on-disk randomness keypair persistence
+### D-070 — AwaitingVrf restart-recovery uses on-chain `pool.vrf_request` + `new Randomness(...)`; no on-disk randomness keypair persistence
 
 - **Decision:** When the daemon restarts and finds a pool already in `AwaitingVrf`, it reconstructs a `Randomness` handle via `new Randomness(switchboardProgram, new PublicKey(pool.vrfRequest))` rather than persisting the original randomness keypair to disk during commit.
 - **Why this works:** the randomness keypair is needed *only* to sign the one-shot `Randomness.create` instruction (D-035 / smoke test pattern). Subsequent `commitIx`, `revealIx`, and `loadData` calls on the Switchboard SDK take only the Randomness pubkey + the operator's keypair as the fee/transaction signer — they don't re-sign with the randomness keypair. So once the randomness account exists on chain, the keypair is decorative.
