@@ -12,10 +12,12 @@
     "lint": "prettier \"sdk/**/*.ts\" \"scripts/**/*.ts\" \"tests/**/*.ts\" --check",
     "codegen": "tsx scripts/codegen.ts",
     "build:ts": "tsc -p tsconfig.json --noEmit",
+    "build:local": "NO_DNA=1 anchor build && cargo build-sbf --manifest-path programs/sb-mock/Cargo.toml --features localnet-mock",
     "test:unit": "vitest run --config vitest.config.ts",
     "test:smoke": "RAFFLE_DEVNET_SMOKE=1 vitest run --config vitest.config.ts tests/surfpool_smoke.test.ts",
     "deploy:devnet": "tsx scripts/deploy.ts devnet",
-    "init:devnet": "tsx scripts/init_public_pools.ts devnet"
+    "init:devnet": "tsx scripts/init_public_pools.ts devnet",
+    "lifecycle:local": "tsx scripts/seed_resolved_pool.ts"
   },
   "dependencies": {
     "@solana/kit": "^6.9.0",

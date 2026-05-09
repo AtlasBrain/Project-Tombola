@@ -7,9 +7,11 @@ package_manager = "yarn"
 # regardless of Cargo workspace membership; this exclude is the only way
 # to opt out.
 #
-# Build the mock directly via:
+# Use `yarn build:local` to build BOTH raffle.so AND sb_mock.so:
+#   yarn build:local
+# which expands to:
+#   NO_DNA=1 anchor build  (raffle only; sb-mock excluded)
 #   cargo build-sbf --manifest-path programs/sb-mock/Cargo.toml --features localnet-mock
-# TODO(Task 4): the above will be wrapped by a `yarn build:local` script.
 [workspace]
 exclude = ["programs/sb-mock"]
 
