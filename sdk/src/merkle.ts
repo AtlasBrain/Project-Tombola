@@ -8,7 +8,11 @@
 //   - Internal node: keccak256(min(L,R) || max(L,R)) — sorted-pair, so proofs
 //     don't need to encode left/right direction.
 
-import { keccak_256 } from "js-sha3";
+// js-sha3 is a CommonJS module. Vitest/esbuild handles named imports via
+// CJS interop, but Node 22's native ESM loader (used by tsx) does not. Import
+// the default and destructure to stay compatible with both runtimes.
+import jsSha3 from "js-sha3";
+const { keccak_256 } = jsSha3;
 
 const HASH_LEN = 32;
 

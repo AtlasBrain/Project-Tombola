@@ -595,6 +595,50 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+### D-066 — Operator-side draw cycle is a single daemon script (`scripts/run_draw_devnet.ts`), one transition per pool per tick
+
+- **Decision:** The off-chain operator surface is one TypeScript daemon. Each tick reads on-chain pool state for the four public pool types and submits *at most one* state-machine transition per pool. Transitions are atomic txs; the script never tries to drive a pool through more than one edge in a single tick.
+- **What we considered:** (1) a per-pool-type process supervised externally; (2) a long-lived state machine in memory that walks each pool through the full lifecycle inside one tick; (3) the chosen single-script-per-tick model.
+- **Why one transition per tick:** simplicity. Each tick is a pure function of on-chain state — restart-safe, observable, no internal pre-existing assumption to invalidate. A second instance running concurrently would race, but every instruction the script invokes is permissionless, so the race resolves cleanly (the loser's tx fails, the next tick re-reads and continues).
+- **Why a single-process daemon:** the four public pool types are independent (separate counters, separate PDAs); a single process polls all four sequentially every `--interval` ms. Per-pool errors are caught and logged so one Weekly RPC blip never blocks the Biweekly settle. `--once` opts into single-pass mode for cron / CI.
+- **What this rejects:** running the operator as four separate processes (overkill on devnet; complicates observability), persisting any state to disk (the on-chain pool state is the source of truth — including which Switchboard randomness account is bound to a round), and any in-tick auto-driving of "Open → AwaitingVrf → Resolved → Open" through multiple txs in one tick (the cluster's slot/blockhash advance between commit and settle anyway).
+- **Date:** 2026-05-09.
+
+---
+
+### D-067 — Settle bundles `Switchboard.revealIx` + `raffle.settle_draw_public` in the **same tx** to satisfy the `clock_slot == reveal_slot` strict-equality check
+
+- **Decision:** The operator script always submits Switchboard's reveal instruction and the raffle's `settle_draw_public` instruction together as instructions 1 and 2 of a single Kit-built transaction. There is no "reveal first, settle later" two-tx variant.
+- **Why:** `programs/raffle/src/vrf.rs:60` enforces `clock_slot == reveal_slot` strictly. The randomness `value` is fresh *only in the slot it was written*; in the very next slot, `read_revealed_value` reverts with `RandomnessNotReady`. Bundling reveal + settle in one tx collapses both to the same `Clock::get()?.slot`, eliminating the freshness window entirely.
+- **What we considered:** (1) submit reveal alone, then immediately submit settle in a follow-up tx — racy: a single skipped slot loses the round, requiring a 1-hour retry; (2) wait for confirmation of reveal then submit settle — guaranteed to fail because the reveal slot is already past; (3) the chosen one-tx bundle.
+- **What this rejects:** any future architecture where reveal and settle are separated for "transparency" or "observability" reasons. The on-chain freshness gate makes this physically impossible.
+- **Cross-ref:** mirrors the same atomic bundling already used in `tests/surfpool_smoke.test.ts:198–216` for the devnet smoke test.
+- **Date:** 2026-05-09.
+
+---
+
+### D-068 — Zero-ticket pools take a fast-path commit (no Switchboard interaction); placeholder `randomness_account` is the SystemProgram address
+
+- **Decision:** When `pool.total_tickets == 0` at close, the operator submits `commit_draw_public` *alone* (no `Randomness.create`, no Switchboard `commitIx`). The `randomness_account` argument is the SystemProgram pubkey (`11111111111111111111111111111111`) because the on-chain handler ignores the field on this branch.
+- **Why this is safe:** `programs/raffle/src/instructions/commit_draw_public.rs:51–60` short-circuits when `total_tickets == 0` — it sets `state = Resolved`, `winner = None`, `vrf_request = None`, `vrf_paid = 0`, and returns without ever reading or writing `randomness_account`. The `UncheckedAccount` constraint in the accounts struct doesn't validate the pubkey beyond requiring it be passed.
+- **What we considered:** (1) creating a real Switchboard randomness account for zero-ticket pools anyway, just for symmetry — wasteful (~0.01 SOL of rent, needless oracle traffic, no winner produced); (2) introducing a separate `skip_draw_public` instruction — adds an instruction and a code path for an edge case the existing handler already handles correctly; (3) the chosen placeholder approach.
+- **Downstream effect:** after the zero-ticket commit, pool state is `Resolved` with `winner == None`. The next tick's `Resolved` branch calls `reopen_public_pool` directly (no settle needed); `reopen_public_pool.rs:48–51` only requires `previous_pool.state == Resolved`, not that a winner was set.
+- **What this rejects:** any future rule that the SDK should auto-create a real randomness account for zero-ticket commits "for consistency." The cost outweighs the symmetry.
+- **Date:** 2026-05-09.
+
+---
+
+### D-069 — AwaitingVrf restart-recovery uses on-chain `pool.vrf_request` + `new Randomness(...)`; no on-disk randomness keypair persistence
+
+- **Decision:** When the daemon restarts and finds a pool already in `AwaitingVrf`, it reconstructs a `Randomness` handle via `new Randomness(switchboardProgram, new PublicKey(pool.vrfRequest))` rather than persisting the original randomness keypair to disk during commit.
+- **Why this works:** the randomness keypair is needed *only* to sign the one-shot `Randomness.create` instruction (D-035 / smoke test pattern). Subsequent `commitIx`, `revealIx`, and `loadData` calls on the Switchboard SDK take only the Randomness pubkey + the operator's keypair as the fee/transaction signer — they don't re-sign with the randomness keypair. So once the randomness account exists on chain, the keypair is decorative.
+- **What we considered:** (1) writing each generated randomness keypair to `scripts/.draw_state/<pool>.json` so the daemon survives a kernel-level kill — adds disk I/O, key-handling surface, and isn't actually required by the on-chain protocol; (2) keeping randomness keypairs in memory only and forcing the operator to wait 1h for `retry_draw_public` after any restart — needlessly throws away a perfectly valid Switchboard reveal; (3) the chosen reconstruct-from-pubkey path.
+- **What this rejects:** any caller-side persistence of the randomness keypair. It is generated on commit, signed once, and from that point only the on-chain pubkey is needed.
+- **Cross-ref:** the on-chain `pool.vrf_request: Option<Pubkey>` field exists precisely to make this reconstructable (state.rs:62–67); the script's `getRandomness(addr)` helper is the recovery path.
+- **Date:** 2026-05-09.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:
