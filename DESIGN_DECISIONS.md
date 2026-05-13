@@ -683,3 +683,54 @@ These will be answered in the step where they apply, not silently:
 | Ticket-batch lookup mechanism beyond 10k batches | line 304 | **Being resolved by D-064** (10k-ticket LiteSVM stress test) |
 
 ---
+
+## D-072: RaaS pivot — fork v1 program into raffle-v2 instead of upgrading in place
+
+**Status:** Adopted, plan 1 of 3 (program v2).
+**Date:** 2026-05-13.
+
+**Decision:** Create a new `programs/raffle-v2/` crate as a frozen-fork of `programs/raffle/`. Keep v1 source untouched; v2 evolves independently. Two binaries, two program IDs, two SDKs.
+
+**Why:** Preserves the v1 audit (no rebuild of the v1 binary → no need to re-audit unchanged code paths). Lets existing Tombola pools continue to settle on v1 forever. Isolates the RaaS pivot's blast radius — a bug in v2 cannot affect v1 users.
+
+**Rejected:** (a) upgrade v1 program in place — would require migrating all live v1 pools and re-auditing the full surface. (b) feature-flag the same crate for v1/v2 outputs — Anchor's build system doesn't support multi-feature dual-binary output cleanly.
+
+## D-073: v2 raises MAX_CREATOR_FEE_BPS 500 → 3000
+
+**Date:** 2026-05-13.
+
+**Decision:** v2 caps creator fee at 30% (up from v1's 5%).
+
+**Why:** Streamers and influencers running RaaS raffles bring 100% of the audience and expect 10-30% revenue share. v1's 5% cap was set for the Tombola product where Tombola itself drives all marketing.
+
+**Constraint:** v1 pools remain at the 5% cap forever (frozen). Cap raise applies only to v2 pools.
+
+## D-074: v2 raises PROTOCOL_FEE_BPS 50 → 100
+
+**Date:** 2026-05-13.
+
+**Decision:** v2 charges 1% protocol fee (up from v1's 0.5%).
+
+**Why:** RaaS replaces an envisioned Stripe-subscription SaaS layer with a higher on-chain protocol fee. Eliminates Stripe integration entirely, aligns incentives (Tombola earns only when tenants earn), and keeps the pitch crypto-native (no credit cards required).
+
+**Trade-off:** Tenants see a slightly larger protocol cut. Acceptable because creator fee cap (D-073) more than offsets — a tenant choosing 15% creator fee earns 1.5x v1's net at the cost of 0.5% more to protocol.
+
+## D-075: void_invite_code is a creator-only instruction with same PDA single-use guarantee as redeem
+
+**Date:** 2026-05-13.
+
+**Decision:** Add `void_invite_code(code, proof)` to v2. Creates `RedeemedCode` PDA with `redeemer = Pubkey::default()` sentinel. Same seed as redeem path; Anchor's `init` constraint is the single-use guarantee. Only callable by `pool.creator` and only while pool is in `Open` state.
+
+**Why:** Tenants need to revoke invite codes they regret distributing (e.g. sent to wrong person, code leaked, ban a buyer). Without on-chain enforcement, any wallet with the raw code can hit the program directly and redeem — frontend-only "soft void" provides no real guarantee. The PDA-based mechanism reuses existing single-use plumbing for zero new state design.
+
+**Rejected:** (a) backend co-signer "deny" pattern — requires Tombola backend to sign every redeem (chokepoint risk). (b) per-pool revoke counter — would require new account or larger state. (c) update Merkle root — invalidates all unredeemed codes, blunt instrument.
+
+## D-076: v1 and v2 share identical PDA seeds (no collision)
+
+**Date:** 2026-05-13.
+
+**Decision:** v2 keeps v1's PDA seed bytes verbatim (`b"config"`, `b"public_pool"`, `b"private_pool"`, `b"batch"`, `b"redeem"`, `b"whitelisted"`).
+
+**Why:** Solana PDAs are namespaced by program ID. Same seeds + different program ID = different addresses. No on-chain collision risk. Reusing seeds keeps the v2 codebase byte-identical to v1 except for the deliberate diffs (constants + void_invite_code). Reduces audit surface — auditor can confirm by inspection that PDA derivation logic is unchanged.
+
+**Confirmed by:** PDAs derived from `(program_id, seeds)` via `Pubkey::find_program_address` — distinct program IDs always produce distinct PDAs even for identical seed bytes.
