@@ -741,7 +741,7 @@ These will be answered in the step where they apply, not silently:
 
 **Date:** 2026-05-13. **Build step:** Plan 1.5 Phase A.
 
-**Decision:** Add `AccessMode::PublicMode` variant (discriminant 2) to the existing enum and a new `buy_ticket_public_mode` instruction that allows any wallet to buy tickets without an invite code or whitelist check. `create_private_pool` rejects a non-zero `merkle_root` when `access_mode == PublicMode`. Two new errors: `MerkleRootProvidedForPublicPool` (6025) and `WrongAccessMode` (6026).
+**Decision:** Add `AccessMode::PublicMode` variant (discriminant 2) to the existing enum and a new `buy_ticket_public_mode` instruction that allows any wallet to buy tickets without an invite code or whitelist check. `create_private_pool` rejects a non-zero `merkle_root` when `access_mode == PublicMode`. Two new errors: `MerkleRootMustBeZeroForPublic` (6025) and `PoolNotInPublicMode` (6026). (`WrongAccessMode` at 6021 is pre-existing from Plan 1, not added by this amendment.)
 
 **Why:** RaaS tenants want to run open raffles (e.g. "first 500 buyers win") without managing invite code trees. The existing `buy_ticket_public` path serves Tombola's fixed public pools, not creator-owned pools with custom ticket prices and durations. A third `AccessMode` variant on the existing enum is the lowest-surface-area change: no new pool account layout, no new state account, no migration.
 
