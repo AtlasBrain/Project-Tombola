@@ -32,6 +32,7 @@ pub use instructions::reopen_public_pool::ReopenPublicPool;
 pub use instructions::retry_draw_public::RetryDrawPublic;
 pub use instructions::settle_draw_private::SettleDrawPrivate;
 pub use instructions::settle_draw_public::SettleDrawPublic;
+pub use instructions::void_invite_code::VoidInviteCode;
 
 #[allow(unused_imports)]
 use instructions::buy_ticket_private::__client_accounts_buy_ticket_private;
@@ -61,6 +62,8 @@ use instructions::retry_draw_public::__client_accounts_retry_draw_public;
 use instructions::settle_draw_private::__client_accounts_settle_draw_private;
 #[allow(unused_imports)]
 use instructions::settle_draw_public::__client_accounts_settle_draw_public;
+#[allow(unused_imports)]
+use instructions::void_invite_code::__client_accounts_void_invite_code;
 
 pub use constants::*;
 pub use state::*;
@@ -220,5 +223,16 @@ pub mod raffle_v2 {
     /// rent to the creator (spec line 105).
     pub fn close_empty_private_pool(ctx: Context<CloseEmptyPrivatePool>) -> Result<()> {
         super::instructions::close_empty_private_pool::handler(ctx)
+    }
+
+    /// v2 addition: creator-only burn of an unredeemed invite code. Creates the
+    /// RedeemedCode PDA with a sentinel `Pubkey::default()` redeemer so the code
+    /// can never be redeemed by a real wallet. Pool must be in `Open` state.
+    pub fn void_invite_code(
+        ctx: Context<VoidInviteCode>,
+        code: Vec<u8>,
+        proof: Vec<[u8; 32]>,
+    ) -> Result<()> {
+        super::instructions::void_invite_code::handler(ctx, code, proof)
     }
 }

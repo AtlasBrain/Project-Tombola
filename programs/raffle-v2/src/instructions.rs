@@ -11,3 +11,4 @@ pub mod reopen_public_pool;
 pub mod retry_draw_public;
 pub mod settle_draw_private;
 pub mod settle_draw_public;
+pub mod void_invite_code;
