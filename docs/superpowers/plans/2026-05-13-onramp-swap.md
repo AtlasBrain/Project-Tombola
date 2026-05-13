@@ -2,7 +2,25 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add a "Buy ticket with card" flow to the RaaS pool detail page. User taps a button, pays with Apple Pay or card via Stripe Crypto Onramp (USDC output), then signs ONE wallet transaction that atomically swaps USDC→SOL via Jupiter and calls `buy_ticket_private` on the v2 program. Two user-facing steps total: Stripe interaction + one wallet signature.
+> ## ⚠️ Amendment (2026-05-13 late session) — READ BEFORE EXECUTING
+>
+> **Phase A (Privy) is SUPERSEDED.** Phantom Connect replaces Privy as the embedded-wallet provider. Reason: Phantom Connect is free (zero cost vs Privy's $0.05/MAU after 1k), Solana-native, supports Google/Apple/Phantom Login, built-in tx-simulation security. See D-078 in `DESIGN_DECISIONS.md`. The revised Phase A is in the **Amendment** section at the bottom of this file — execute that instead of the original Phase A.
+>
+> **New Phase E added: Smart Routing across 4 buy paths.** The original plan only covered the "no wallet → card → USDC → swap → buy" path (Path D). Real buyers arrive in four states:
+> - **Path A:** Has wallet + has SOL → direct buy (Plan 2 already does this; just routed here)
+> - **Path B:** Has wallet + has USDC/USDT → Jupiter swap in-wallet → buy (uses Phase C bundle-tx)
+> - **Path C:** Has wallet + zero balance + has SOL elsewhere → "Deposit SOL to this address" panel (no chain interaction)
+> - **Path D:** No wallet at all → Phantom Connect + card flow (original plan, now with Phantom Connect instead of Privy)
+>
+> A `WalletStateDetector` hook + `SmartBuyPanel` orchestrator pick the right path. Spec'd in Phase E in the **Amendment** section.
+>
+> **Phases B, C, D (Stripe, Jupiter, Bundle tx) are UNCHANGED.** Their wallet-signer integration is provider-agnostic — switching from Privy to Phantom Connect only affects Phase A's connection code.
+>
+> The original Phase A (Privy) text is **preserved below for traceability**; do NOT execute it.
+
+**Goal:** Add a "Buy ticket with card" flow to the RaaS pool detail page. User taps a button, pays with Apple Pay or card via Stripe Crypto Onramp (USDC output), then signs ONE wallet transaction that atomically swaps USDC→SOL via Jupiter and calls `buy_ticket_public_mode` on the v2 program. Two user-facing steps total: Stripe interaction + one wallet signature.
+
+**Note:** the original plan body below says `buy_ticket_private`. That's pre-Plan-1.5 wording. The on-chain instruction we actually call from this plan is `buy_ticket_public_mode` (added in Plan 1.5 for PublicMode pools). Mental substitution applies throughout.
 
 **Architecture:** Three building blocks layered on top of Plan 2's MVP:
 1. **Privy** as the embedded-wallet layer so non-crypto users get a Solana wallet via Google/Apple/email sign-in. Existing wallet-adapter (Phantom) flow remains as a parallel path for crypto-native users.
@@ -1566,3 +1584,932 @@ Add a "Plan 2.5 — On-Ramp + Swap" section noting:
 ---
 
 **Estimated total Plan 2.5 build:** ~1.5-2 weeks single dev on top of Plan 2 MVP. Assuming Stripe approval doesn't block, ready to demo end-to-end in 10-14 calendar days.
+
+---
+
+# Amendment — Phantom Connect + Smart Routing (NEW, supersedes Phase A above)
+
+## Background
+
+Two changes to the original plan made post-authorship:
+
+1. **Embedded wallet provider:** Plan body's Phase A used Privy. User pushed back on Privy's per-MAU cost ($0.05/MAU after first 1k). Phantom Connect (Phantom's own embedded-wallet SDK at `@phantom/react-sdk`) is **free** ("There's no cost to use Phantom Connect" — direct doc quote), Solana-native, and provides Google/Apple/Phantom social-login flows that produce non-custodial Solana wallets. Decision logged as **D-078**.
+
+2. **Smart buy routing:** Real RaaS buyers don't all arrive in the same state. Some have wallets with SOL; some have wallets with USDC/USDT; some have wallets but zero balance and want to top up; some have no wallet at all. The original plan only addressed the last case (card → USDC → swap → buy). The buy surface needs to detect wallet state and present the right path with the least friction for each.
+
+The new architecture: a **`WalletStateDetector`** hook that classifies the current visitor into one of four states, and a **`SmartBuyPanel`** orchestrator that renders the corresponding path. Each path's primitives already exist (Phantom Connect from revised Phase A, Stripe+Jupiter from Phases B+C+D, direct buy from Plan 2). The new code is the detection + routing layer + path C (deposit panel) and path B (in-wallet swap).
+
+## File structure (additions on top of original Plan 2.5 file list)
+
+```
+src/
+├── components/raas/
+│   ├── PhantomProvider.tsx                # Replaces PrivyProvider (Task A1-revised)
+│   ├── SmartBuyPanel.tsx                  # NEW — orchestrator
+│   ├── PathA_DirectBuy.tsx                # NEW — Path A wrapper around existing BrandedBuyButton
+│   ├── PathB_SwapAndBuy.tsx               # NEW — Path B (in-wallet USDC/USDT → SOL → buy)
+│   ├── PathC_DepositPanel.tsx             # NEW — Path C (QR + address copy)
+│   └── PathD_OnrampAndBuy.tsx             # NEW — Path D (Phantom Connect + Stripe + bundle tx)
+├── lib/raas/
+│   ├── phantom-connect.ts                 # REPLACES privy.ts (Task A1-revised)
+│   ├── wallet-state-detector.ts           # NEW — classifies wallet state
+│   ├── wallet-state-detector.test.ts
+│   └── token-balance.ts                   # NEW — SPL balance fetcher (USDC/USDT detection)
+└── app/api/r/
+    └── deposit-listener/
+        └── [pubkey]/
+            └── route.ts                   # NEW — polls for incoming SOL on Path C
+```
+
+## Phase A-revised — Phantom Connect (supersedes original Phase A Privy)
+
+### Task A1-revised: Install @phantom/react-sdk + provider config
+
+**Files:**
+- Modify: `package.json` (add deps)
+- Create: `src/lib/raas/phantom-connect.ts`
+- Create: `src/components/raas/PhantomProvider.tsx`
+- Modify: `.env.local.example`
+
+**Working directory:** `/Users/marwanchahboun/Desktop/tombola-frontend` (continue on `raas/plan-2-frontend-mvp` branch or create new `raas/plan-2.5-onramp` branch off it — your call)
+
+- [ ] **Step 1: Install Phantom React SDK**
+
+```bash
+cd /Users/marwanchahboun/Desktop/tombola-frontend
+npm install @phantom/react-sdk
+```
+
+(`@solana/web3.js` is already in dependencies from Plan 2.)
+
+- [ ] **Step 2: Add env vars**
+
+Append to `.env.local.example`:
+```bash
+# Phantom Connect — get app ID from https://phantom.com/portal
+NEXT_PUBLIC_PHANTOM_APP_ID=
+
+# Stripe Crypto Onramp — get keys from https://dashboard.stripe.com
+STRIPE_SECRET_KEY=
+NEXT_PUBLIC_STRIPE_ONRAMP_PUBLISHABLE_KEY=
+```
+
+(Remove the `NEXT_PUBLIC_PRIVY_APP_ID` line if it's already there.)
+
+- [ ] **Step 3: Phantom helper module**
+
+Create `src/lib/raas/phantom-connect.ts`:
+
+```ts
+"use client";
+
+import {
+  PhantomProvider as RawPhantomProvider,
+  darkTheme,
+} from "@phantom/react-sdk";
+import { AddressType } from "@phantom/browser-sdk";
+import type { ReactNode } from "react";
+
+const APP_ID = process.env.NEXT_PUBLIC_PHANTOM_APP_ID ?? "";
+export const PHANTOM_ENABLED = APP_ID.length > 0;
+
+const REDIRECT_URL =
+  typeof window !== "undefined"
+    ? `${window.location.origin}/auth/phantom-callback`
+    : "https://tombola.app/auth/phantom-callback";
+
+export function PhantomConnectProvider({ children }: { children: ReactNode }) {
+  if (!PHANTOM_ENABLED) {
+    // Not configured — pass through; existing wallet-adapter flow still works.
+    return <>{children}</>;
+  }
+  return (
+    <RawPhantomProvider
+      config={{
+        appId: APP_ID,
+        providers: ["google", "apple", "phantom", "injected"],
+        addressTypes: [AddressType.solana],
+        authOptions: { redirectUrl: REDIRECT_URL },
+      }}
+      theme={darkTheme}
+      appName="Tombola"
+      appIcon="https://tombola.app/icon.png"
+    >
+      {children}
+    </RawPhantomProvider>
+  );
+}
+```
+
+Note: `@phantom/browser-sdk` is a transitive dep of `@phantom/react-sdk`; the `AddressType` enum comes from it. If TS can't resolve the import, install explicitly: `npm install @phantom/browser-sdk`.
+
+- [ ] **Step 4: Create auth callback page**
+
+Phantom Connect's OAuth flow (Google/Apple) requires a whitelisted redirect URL. Create the destination page:
+
+`src/app/auth/phantom-callback/page.tsx`:
+```tsx
+import { Suspense } from "react";
+import { PhantomAuthCallback } from "@/components/raas/PhantomAuthCallback";
+
+export default function Page() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center">Completing sign-in…</div>}>
+      <PhantomAuthCallback />
+    </Suspense>
+  );
+}
+```
+
+`src/components/raas/PhantomAuthCallback.tsx`:
+```tsx
+"use client";
+import { useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { usePhantom } from "@phantom/react-sdk";
+
+export function PhantomAuthCallback() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const { isConnected } = usePhantom();
+  useEffect(() => {
+    if (isConnected) {
+      const next = params.get("next") ?? "/";
+      router.replace(next);
+    }
+  }, [isConnected, params, router]);
+  return <div className="p-8 text-center">Completing sign-in…</div>;
+}
+```
+
+The Phantom React SDK handles the OAuth round-trip automatically; this page just waits for the resulting connected state and redirects back to where the buyer came from. Whitelist `https://tombola.app/auth/phantom-callback` (and `http://localhost:3000/auth/phantom-callback` for dev) in your Phantom Portal app settings.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add package.json package-lock.json src/lib/raas/phantom-connect.ts src/components/raas/PhantomAuthCallback.tsx src/app/auth/phantom-callback/page.tsx .env.local.example
+git commit -m "feat(raas): install Phantom Connect SDK + provider + OAuth callback page"
+```
+
+### Task A2-revised: Wrap providers conditionally
+
+**Files:**
+- Modify: `src/components/WalletProviders.tsx` (additive, conditional)
+
+Same conditional-wrap pattern as the original Privy Phase A Task 2, but with `PhantomConnectProvider`.
+
+- [ ] **Step 1: Add the conditional Phantom wrap**
+
+At the top of `src/components/WalletProviders.tsx`, add import:
+```tsx
+import { PhantomConnectProvider } from "@/lib/raas/phantom-connect";
+```
+
+Wrap the existing `<ConnectionProvider>` ... `</ConnectionProvider>` tree in `<PhantomConnectProvider>`:
+```tsx
+return (
+  <PhantomConnectProvider>
+    {/* ...existing ConnectionProvider / WalletProvider / etc. */}
+  </PhantomConnectProvider>
+);
+```
+
+`PhantomConnectProvider` is a no-op if `NEXT_PUBLIC_PHANTOM_APP_ID` is unset.
+
+- [ ] **Step 2: Verify TS clean + smoke test**
+
+```bash
+npx tsc --noEmit 2>&1 | tail -5
+npm run dev
+# Visit existing Tombola routes (e.g. /pool/[type]/[round]) without NEXT_PUBLIC_PHANTOM_APP_ID set
+# Verify wallet-adapter flow is unchanged
+```
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add src/components/WalletProviders.tsx
+git commit -m "feat(raas): conditionally wrap providers with Phantom Connect (no-op if env unset)"
+```
+
+### Task A3-revised: Phantom signer adapter for sdk-v2 buys
+
+**Files:**
+- Create: `src/lib/raas/phantom-signer.ts`
+
+Phantom Connect exposes a Solana signer via `useSolana()` hook — different shape from `@solana/wallet-adapter-react`'s `useWallet()`. The existing `BrandedBuyButton` (from Plan 2) reads `useWallet()`; we need an adapter that returns a unified signer regardless of whether the user came via Phantom Connect (embedded/social) or wallet-adapter (Phantom extension, Solflare, etc.).
+
+- [ ] **Step 1: Write the unified signer hook**
+
+```ts
+"use client";
+
+import { useWallet } from "@solana/wallet-adapter-react";
+import { usePhantom, useSolana } from "@phantom/react-sdk";
+import type { PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
+
+export interface UnifiedSigner {
+  publicKey: PublicKey | null;
+  signTransaction:
+    | (<T extends Transaction | VersionedTransaction>(tx: T) => Promise<T>)
+    | null;
+  source: "phantom-connect" | "wallet-adapter" | "none";
+}
+
+export function useUnifiedSigner(): UnifiedSigner {
+  // Wallet-adapter path (existing)
+  const wa = useWallet();
+  // Phantom Connect path (new)
+  const { isConnected: phantomConnected } = usePhantom();
+  const { solana } = useSolana();
+
+  if (phantomConnected && solana) {
+    return {
+      publicKey: solana.publicKey ?? null,
+      signTransaction: solana.signTransaction
+        ? (async (tx) => solana.signTransaction!(tx))
+        : null,
+      source: "phantom-connect",
+    };
+  }
+  if (wa.connected && wa.publicKey) {
+    return {
+      publicKey: wa.publicKey,
+      signTransaction: wa.signTransaction ?? null,
+      source: "wallet-adapter",
+    };
+  }
+  return { publicKey: null, signTransaction: null, source: "none" };
+}
+```
+
+The exact `useSolana()` return shape comes from the Phantom React SDK — verify field names by reading `node_modules/@phantom/react-sdk/dist/...` after install, and adjust the adapter to match. The conceptual contract (publicKey + signTransaction) is what matters.
+
+- [ ] **Step 2: Update BrandedBuyButton to use useUnifiedSigner**
+
+Edit `src/components/raas/BrandedBuyButton.tsx` (this file is NEW in Plan 2 — not a frozen v1 file). Replace the `useWallet()` call with `useUnifiedSigner()`. Use `publicKey` and `signTransaction` the same way as before. The buy flow now works for both wallet-adapter users and Phantom Connect users with zero further code changes.
+
+- [ ] **Step 3: TS + build clean**
+
+```bash
+npx tsc --noEmit 2>&1 | tail -5
+npm run build 2>&1 | tail -5
+```
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add src/lib/raas/phantom-signer.ts src/components/raas/BrandedBuyButton.tsx
+git commit -m "feat(raas): unified signer adapter — BrandedBuyButton works for both Phantom Connect + wallet-adapter"
+```
+
+## Phase E (NEW) — Smart Routing across 4 buy paths
+
+Goal: when a visitor lands on `/r/[tenant]/pool/[pubkey]`, automatically classify their wallet state and render the lowest-friction buy path. No more "you need an invite code" type dead-ends.
+
+### Task E1: Token balance + wallet-state detector (TDD)
+
+**Files:**
+- Create: `src/lib/raas/token-balance.ts`
+- Create: `src/lib/raas/wallet-state-detector.ts`
+- Create: `src/lib/raas/wallet-state-detector.test.ts`
+
+The detector classifies the current visitor into one of four states based on wallet connection + on-chain balances:
+
+- `none` — no wallet connected
+- `has-wallet-zero-balance` — connected but SOL < ticket cost AND no USDC/USDT
+- `has-wallet-stable-only` — connected, low SOL, but ≥ ticket-equivalent USDC or USDT
+- `has-wallet-with-sol` — connected, SOL ≥ ticket cost + ~0.001 SOL fee margin
+
+- [ ] **Step 1: Token balance fetcher**
+
+```ts
+// src/lib/raas/token-balance.ts
+import "server-only";
+import { Connection, PublicKey } from "@solana/web3.js";
+import { USDC_MINT_MAINNET, USDC_MINT_DEVNET } from "./usdc-mint.js";
+
+const USDT_MINT_MAINNET = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+
+export interface WalletBalances {
+  sol_lamports: bigint;
+  usdc_atoms: bigint;   // 6 decimals
+  usdt_atoms: bigint;   // 6 decimals
+}
+
+export async function fetchWalletBalances(
+  walletAddress: string,
+  rpcUrl: string,
+): Promise<WalletBalances> {
+  const conn = new Connection(rpcUrl, "confirmed");
+  const wallet = new PublicKey(walletAddress);
+
+  const usdc = rpcUrl.includes("devnet") ? USDC_MINT_DEVNET : USDC_MINT_MAINNET;
+  const usdt = USDT_MINT_MAINNET;
+
+  // Parallel: SOL balance + parsed token accounts.
+  const [solLamports, tokenAccounts] = await Promise.all([
+    conn.getBalance(wallet),
+    conn.getParsedTokenAccountsByOwner(wallet, { programId: new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA") }),
+  ]);
+
+  let usdc_atoms = 0n;
+  let usdt_atoms = 0n;
+  for (const acc of tokenAccounts.value) {
+    const mint = acc.account.data.parsed.info.mint as string;
+    const amount = BigInt(acc.account.data.parsed.info.tokenAmount.amount);
+    if (mint === usdc) usdc_atoms += amount;
+    if (mint === usdt) usdt_atoms += amount;
+  }
+
+  return {
+    sol_lamports: BigInt(solLamports),
+    usdc_atoms,
+    usdt_atoms,
+  };
+}
+```
+
+- [ ] **Step 2: Failing test for the detector**
+
+```ts
+// src/lib/raas/wallet-state-detector.test.ts
+import { describe, it, expect } from "vitest";
+import { classifyWalletState } from "./wallet-state-detector.js";
+
+const TICKET_PRICE_SOL = 0.05;
+const TICKET_PRICE_LAMPORTS = 50_000_000n;
+const SOL_USD = 200; // fixture price
+
+describe("classifyWalletState", () => {
+  it("returns 'none' if no wallet address", () => {
+    expect(classifyWalletState({
+      walletAddress: null,
+      balances: null,
+      ticketPriceLamports: TICKET_PRICE_LAMPORTS,
+      solUsd: SOL_USD,
+    })).toBe("none");
+  });
+
+  it("returns 'has-wallet-with-sol' when SOL >= ticket + buffer", () => {
+    expect(classifyWalletState({
+      walletAddress: "Wallet1",
+      balances: { sol_lamports: 100_000_000n, usdc_atoms: 0n, usdt_atoms: 0n },
+      ticketPriceLamports: TICKET_PRICE_LAMPORTS,
+      solUsd: SOL_USD,
+    })).toBe("has-wallet-with-sol");
+  });
+
+  it("returns 'has-wallet-stable-only' when SOL low but USDC >= ticket equivalent", () => {
+    // ticket = $10 (0.05 SOL × $200). USDC has 6 decimals → 10_000_000 atoms = $10.
+    expect(classifyWalletState({
+      walletAddress: "Wallet1",
+      balances: { sol_lamports: 100_000n, usdc_atoms: 15_000_000n, usdt_atoms: 0n },
+      ticketPriceLamports: TICKET_PRICE_LAMPORTS,
+      solUsd: SOL_USD,
+    })).toBe("has-wallet-stable-only");
+  });
+
+  it("returns 'has-wallet-stable-only' when USDT >= ticket equivalent", () => {
+    expect(classifyWalletState({
+      walletAddress: "Wallet1",
+      balances: { sol_lamports: 100_000n, usdc_atoms: 0n, usdt_atoms: 15_000_000n },
+      ticketPriceLamports: TICKET_PRICE_LAMPORTS,
+      solUsd: SOL_USD,
+    })).toBe("has-wallet-stable-only");
+  });
+
+  it("returns 'has-wallet-zero-balance' when nothing meets threshold", () => {
+    expect(classifyWalletState({
+      walletAddress: "Wallet1",
+      balances: { sol_lamports: 100_000n, usdc_atoms: 0n, usdt_atoms: 0n },
+      ticketPriceLamports: TICKET_PRICE_LAMPORTS,
+      solUsd: SOL_USD,
+    })).toBe("has-wallet-zero-balance");
+  });
+
+  it("treats balances=null (loading) as has-wallet-zero-balance for safe default", () => {
+    // While balances are loading, show the deposit/buy options conservatively.
+    expect(classifyWalletState({
+      walletAddress: "Wallet1",
+      balances: null,
+      ticketPriceLamports: TICKET_PRICE_LAMPORTS,
+      solUsd: SOL_USD,
+    })).toBe("has-wallet-zero-balance");
+  });
+});
+```
+
+- [ ] **Step 3: Run — FAIL**
+
+```bash
+npx vitest run src/lib/raas/wallet-state-detector.test.ts 2>&1 | tail -10
+```
+
+- [ ] **Step 4: Implement detector**
+
+```ts
+// src/lib/raas/wallet-state-detector.ts
+import type { WalletBalances } from "./token-balance.js";
+
+export type WalletState =
+  | "none"
+  | "has-wallet-zero-balance"
+  | "has-wallet-stable-only"
+  | "has-wallet-with-sol";
+
+const LAMPORTS_PER_SOL = 1_000_000_000n;
+const TX_FEE_BUFFER_LAMPORTS = 5_000_000n; // ~0.005 SOL for tx fees + rent
+
+export interface ClassifyInput {
+  walletAddress: string | null;
+  balances: WalletBalances | null;
+  ticketPriceLamports: bigint;
+  solUsd: number;          // price for USDC/USDT → SOL-equivalent comparison
+}
+
+export function classifyWalletState(input: ClassifyInput): WalletState {
+  if (!input.walletAddress) return "none";
+  if (!input.balances) return "has-wallet-zero-balance"; // conservative default
+
+  const requiredLamports = input.ticketPriceLamports + TX_FEE_BUFFER_LAMPORTS;
+  if (input.balances.sol_lamports >= requiredLamports) {
+    return "has-wallet-with-sol";
+  }
+
+  // ticket cost in USD = (ticketPriceLamports / LAMPORTS_PER_SOL) * solUsd
+  // stable threshold = 110% of ticket cost (slippage + swap fee margin)
+  const ticketSol = Number(input.ticketPriceLamports) / Number(LAMPORTS_PER_SOL);
+  const ticketUsdCents = Math.ceil(ticketSol * input.solUsd * 100 * 1.1);
+  const stableThresholdAtoms = BigInt(ticketUsdCents * 10_000); // USD-cents → 6-decimal atoms
+
+  if (
+    input.balances.usdc_atoms >= stableThresholdAtoms ||
+    input.balances.usdt_atoms >= stableThresholdAtoms
+  ) {
+    return "has-wallet-stable-only";
+  }
+
+  return "has-wallet-zero-balance";
+}
+```
+
+- [ ] **Step 5: Run — GREEN**
+
+```bash
+npx vitest run src/lib/raas/wallet-state-detector.test.ts 2>&1 | tail -10
+```
+
+Expected: 6 tests PASS.
+
+- [ ] **Step 6: TDD validation**
+
+Temporarily break the threshold (e.g. change `* 1.1` to `* 10.0`). Re-run. The `has-wallet-stable-only` test must FAIL. Restore. Verify GREEN.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add src/lib/raas/token-balance.ts src/lib/raas/wallet-state-detector.ts src/lib/raas/wallet-state-detector.test.ts
+git commit -m "feat(raas): wallet-state detector + SPL token balance fetcher (4-path classification)"
+```
+
+### Task E2: SmartBuyPanel orchestrator + 4 path components
+
+**Files:**
+- Create: `src/components/raas/SmartBuyPanel.tsx` (orchestrator)
+- Create: `src/components/raas/PathA_DirectBuy.tsx`
+- Create: `src/components/raas/PathB_SwapAndBuy.tsx`
+- Create: `src/components/raas/PathC_DepositPanel.tsx`
+- Create: `src/components/raas/PathD_OnrampAndBuy.tsx`
+- Modify: `src/app/r/[tenant]/pool/[pubkey]/page.tsx` (replace direct BrandedBuyButton with SmartBuyPanel)
+
+- [ ] **Step 1: Orchestrator**
+
+```tsx
+// src/components/raas/SmartBuyPanel.tsx
+"use client";
+
+import { useEffect, useState } from "react";
+import { useUnifiedSigner } from "@/lib/raas/phantom-signer";
+import {
+  classifyWalletState,
+  type WalletState,
+} from "@/lib/raas/wallet-state-detector";
+import type { WalletBalances } from "@/lib/raas/token-balance";
+
+import { PathA_DirectBuy } from "./PathA_DirectBuy";
+import { PathB_SwapAndBuy } from "./PathB_SwapAndBuy";
+import { PathC_DepositPanel } from "./PathC_DepositPanel";
+import { PathD_OnrampAndBuy } from "./PathD_OnrampAndBuy";
+
+interface Props {
+  poolPubkey: string;
+  ticketPriceLamports: string;
+  totalTickets: number;
+  tenantPrimaryColor: string;
+  tenantDisplayName: string;
+  solUsd: number;
+}
+
+export function SmartBuyPanel(props: Props) {
+  const signer = useUnifiedSigner();
+  const [balances, setBalances] = useState<WalletBalances | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!signer.publicKey) {
+      setBalances(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      const res = await fetch(
+        `/api/r/wallet-balances/${signer.publicKey!.toBase58()}`,
+      );
+      if (cancelled) return;
+      if (!res.ok) {
+        setBalances(null);
+      } else {
+        const json = (await res.json()) as {
+          sol_lamports: string;
+          usdc_atoms: string;
+          usdt_atoms: string;
+        };
+        setBalances({
+          sol_lamports: BigInt(json.sol_lamports),
+          usdc_atoms: BigInt(json.usdc_atoms),
+          usdt_atoms: BigInt(json.usdt_atoms),
+        });
+      }
+      setLoading(false);
+    })();
+    return () => { cancelled = true; };
+  }, [signer.publicKey]);
+
+  const state: WalletState = classifyWalletState({
+    walletAddress: signer.publicKey?.toBase58() ?? null,
+    balances,
+    ticketPriceLamports: BigInt(props.ticketPriceLamports),
+    solUsd: props.solUsd,
+  });
+
+  if (loading) {
+    return <div className="text-sm opacity-60">Checking your wallet…</div>;
+  }
+
+  switch (state) {
+    case "none":
+      return <PathD_OnrampAndBuy {...props} />;
+    case "has-wallet-with-sol":
+      return <PathA_DirectBuy {...props} />;
+    case "has-wallet-stable-only":
+      return <PathB_SwapAndBuy {...props} balances={balances!} />;
+    case "has-wallet-zero-balance":
+      return <PathC_DepositPanel {...props} />;
+  }
+}
+```
+
+You'll need a small server route at `/api/r/wallet-balances/[pubkey]` that wraps `fetchWalletBalances` — Node-only (uses `@solana/web3.js`).
+
+- [ ] **Step 2: Path A — Direct buy**
+
+```tsx
+// src/components/raas/PathA_DirectBuy.tsx
+"use client";
+
+import { BrandedBuyButton } from "./BrandedBuyButton";
+
+interface Props {
+  poolPubkey: string;
+  ticketPriceLamports: string;
+  totalTickets: number;
+  tenantPrimaryColor: string;
+}
+
+export function PathA_DirectBuy(props: Props) {
+  return (
+    <div className="space-y-3">
+      <div className="text-sm opacity-70">You're ready to buy with SOL.</div>
+      <BrandedBuyButton {...props} />
+    </div>
+  );
+}
+```
+
+- [ ] **Step 3: Path B — In-wallet swap + buy**
+
+```tsx
+// src/components/raas/PathB_SwapAndBuy.tsx
+"use client";
+
+import { useState } from "react";
+import { useUnifiedSigner } from "@/lib/raas/phantom-signer";
+import type { WalletBalances } from "@/lib/raas/token-balance";
+
+interface Props {
+  poolPubkey: string;
+  ticketPriceLamports: string;
+  totalTickets: number;
+  tenantPrimaryColor: string;
+  balances: WalletBalances;
+}
+
+export function PathB_SwapAndBuy(props: Props) {
+  const signer = useUnifiedSigner();
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const useUsdc = props.balances.usdc_atoms >= props.balances.usdt_atoms;
+  const stable = useUsdc ? "USDC" : "USDT";
+
+  async function execute() {
+    if (!signer.publicKey || !signer.signTransaction) {
+      setError("Connect your wallet first.");
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      // Reuse the Jupiter-swap + buy bundle logic from Phase D's bundle-tx.ts.
+      // Difference vs Path D: input source is the user's existing in-wallet
+      // USDC/USDT balance (no Stripe step). Bundle = Jupiter swap (stable→SOL)
+      // + buy_ticket_public_mode.
+      const { buildSwapAndBuyBundle } = await import("@/lib/raas/bundle-tx");
+      const tx = await buildSwapAndBuyBundle({
+        buyer: signer.publicKey,
+        poolPubkey: props.poolPubkey,
+        ticketPriceLamports: BigInt(props.ticketPriceLamports),
+        totalTickets: BigInt(props.totalTickets),
+        inputMint: useUsdc ? "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" : "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+      });
+
+      const signed = await signer.signTransaction(tx);
+      const { Connection } = await import("@solana/web3.js");
+      const conn = new Connection(
+        process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://api.devnet.solana.com",
+        "confirmed",
+      );
+      const sig = await conn.sendRawTransaction(signed.serialize());
+      await conn.confirmTransaction(sig, "confirmed");
+      window.location.reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="text-sm opacity-70">
+        Pay with your {stable}. We'll swap to SOL and buy your ticket in one signature.
+      </div>
+      {error && (
+        <div className="rounded-md bg-red-500/10 border border-red-500/30 p-3 text-red-200 text-sm">
+          {error}
+        </div>
+      )}
+      <button
+        onClick={execute}
+        disabled={submitting}
+        className="w-full px-4 py-3 rounded-md font-semibold text-black disabled:opacity-30"
+        style={{ background: props.tenantPrimaryColor }}
+      >
+        {submitting ? "Swapping + buying…" : `Buy ticket with ${stable}`}
+      </button>
+    </div>
+  );
+}
+```
+
+This depends on `buildSwapAndBuyBundle` from `src/lib/raas/bundle-tx.ts`. The original Plan 2.5 Phase D has a similar helper; this task should extend that helper to accept any `inputMint` (USDC or USDT, with potentially zero-step "swap" if the input is already SOL — handled by Jupiter API automatically).
+
+- [ ] **Step 4: Path C — Deposit panel**
+
+```tsx
+// src/components/raas/PathC_DepositPanel.tsx
+"use client";
+
+import { useState } from "react";
+import { useUnifiedSigner } from "@/lib/raas/phantom-signer";
+
+interface Props {
+  poolPubkey: string;
+  ticketPriceLamports: string;
+  totalTickets: number;
+  tenantPrimaryColor: string;
+}
+
+export function PathC_DepositPanel(props: Props) {
+  const signer = useUnifiedSigner();
+  const [copied, setCopied] = useState(false);
+
+  if (!signer.publicKey) return null; // shouldn't render in this state but safety check
+
+  const address = signer.publicKey.toBase58();
+  const ticketSol = Number(BigInt(props.ticketPriceLamports)) / 1e9;
+  // Show what they'd need: ticket price + ~0.005 SOL margin
+  const neededSol = (ticketSol + 0.005).toFixed(3);
+
+  async function copy() {
+    await navigator.clipboard.writeText(address);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="text-sm opacity-70">
+        Your wallet doesn't have enough SOL or USDC yet. Send <strong>{neededSol} SOL</strong> (or {(ticketSol * 1.1).toFixed(2)} USDC) to your address below.
+      </div>
+      <div className="rounded-md border border-white/10 bg-neutral-900 p-3 font-mono text-sm break-all">
+        {address}
+      </div>
+      <button
+        onClick={copy}
+        className="w-full px-4 py-2 rounded-md font-semibold text-black"
+        style={{ background: props.tenantPrimaryColor }}
+      >
+        {copied ? "Copied!" : "Copy address"}
+      </button>
+      <div className="text-xs opacity-50">
+        Once the deposit confirms, this page will refresh and you can buy. Don't see it? Send a small amount first to confirm the address — funds are non-refundable if sent to the wrong network.
+      </div>
+    </div>
+  );
+}
+```
+
+**Optional polish (defer to Plan 3):** add an actual QR code via a lightweight lib like `qrcode` (~12kb). MVP just shows the address + copy.
+
+**Auto-refresh:** the panel can poll `/api/r/wallet-balances/[pubkey]` every 10s while open and trigger a page reload when SOL crosses the threshold. Stub now, polish in Plan 3.
+
+- [ ] **Step 5: Path D — On-ramp + buy (Phantom Connect + Stripe + bundle tx)**
+
+This is the original Plan 2.5 happy path, now using Phantom Connect for the wallet (Phase A-revised) and the existing Phase B + C + D for Stripe / Jupiter / bundle tx.
+
+```tsx
+// src/components/raas/PathD_OnrampAndBuy.tsx
+"use client";
+
+import { useState } from "react";
+import { useModal, usePhantom } from "@phantom/react-sdk";
+import { BuyWithCardButton } from "./BuyWithCardButton";
+
+interface Props {
+  poolPubkey: string;
+  ticketPriceLamports: string;
+  totalTickets: number;
+  tenantPrimaryColor: string;
+  tenantDisplayName: string;
+  solUsd: number;
+}
+
+export function PathD_OnrampAndBuy(props: Props) {
+  const { open } = useModal();
+  const { isConnected } = usePhantom();
+  const [step, setStep] = useState<"connect" | "card">(
+    isConnected ? "card" : "connect",
+  );
+
+  if (step === "connect") {
+    return (
+      <div className="space-y-3">
+        <div className="text-sm opacity-70">
+          New here? Sign in with Google, Apple, or Phantom to create your wallet — no extension needed.
+        </div>
+        <button
+          onClick={() => open()}
+          className="w-full px-4 py-3 rounded-md font-semibold text-black"
+          style={{ background: props.tenantPrimaryColor }}
+        >
+          Sign in to continue
+        </button>
+        <div className="text-xs opacity-50">
+          A non-custodial Solana wallet is created in seconds. Powered by Phantom.
+        </div>
+      </div>
+    );
+  }
+
+  // Connected → show card-buy CTA (from original Plan 2.5 Phase E).
+  return <BuyWithCardButton {...props} />;
+}
+```
+
+`BuyWithCardButton` is from the original Plan 2.5 (the existing on-ramp + swap + buy flow). It now uses `useUnifiedSigner()` internally (per Task A3-revised), so it works with whatever wallet the user connected through Phantom Connect.
+
+- [ ] **Step 6: Wire SmartBuyPanel into the pool detail page**
+
+Edit `src/app/r/[tenant]/pool/[pubkey]/page.tsx`. Replace:
+```tsx
+{pool.state === "Open" && remainingMs > 0 && pool.access_mode === "PublicMode" && (
+  <BrandedBuyButton ... />
+)}
+```
+
+With:
+```tsx
+{pool.state === "Open" && remainingMs > 0 && pool.access_mode === "PublicMode" && (
+  <SmartBuyPanel
+    poolPubkey={pubkey}
+    ticketPriceLamports={pool.ticket_price_lamports}
+    totalTickets={pool.total_tickets}
+    tenantPrimaryColor={tenant.branding.primary_color}
+    tenantDisplayName={tenant.display_name}
+    solUsd={solUsd}
+  />
+)}
+```
+
+Pass `solUsd` from the server (fetched via `getSolUsd()` from Plan 2's `src/lib/raas/sol-usd.ts`).
+
+- [ ] **Step 7: Create the wallet-balances API**
+
+```ts
+// src/app/api/r/wallet-balances/[pubkey]/route.ts
+import { NextResponse } from "next/server";
+import { fetchWalletBalances } from "@/lib/raas/token-balance";
+
+export async function GET(
+  _req: Request,
+  { params }: { params: Promise<{ pubkey: string }> },
+) {
+  const { pubkey } = await params;
+  const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
+  try {
+    const bal = await fetchWalletBalances(pubkey, rpcUrl);
+    return NextResponse.json({
+      sol_lamports: bal.sol_lamports.toString(),
+      usdc_atoms: bal.usdc_atoms.toString(),
+      usdt_atoms: bal.usdt_atoms.toString(),
+    });
+  } catch (e) {
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : String(e) },
+      { status: 500 },
+    );
+  }
+}
+```
+
+- [ ] **Step 8: tsc + build**
+
+```bash
+npx tsc --noEmit 2>&1 | tail -5
+npm run build 2>&1 | tail -10
+```
+
+- [ ] **Step 9: Commit**
+
+```bash
+git add src/components/raas/SmartBuyPanel.tsx src/components/raas/PathA_DirectBuy.tsx src/components/raas/PathB_SwapAndBuy.tsx src/components/raas/PathC_DepositPanel.tsx src/components/raas/PathD_OnrampAndBuy.tsx src/app/api/r/wallet-balances src/app/r/[tenant]/pool/[pubkey]/page.tsx
+git commit -m "feat(raas): SmartBuyPanel orchestrator + 4 buy paths (direct/swap/deposit/onramp)"
+```
+
+### Task E3: Manual UAT matrix
+
+Once all phases done + v2.1 deployed to devnet:
+
+| State | Test scenario | Expected path | Expected outcome |
+|---|---|---|---|
+| Has Phantom extension + SOL | Click Buy | Path A | Direct buy succeeds |
+| Has Phantom extension + USDC, low SOL | Click Buy | Path B | Swap + buy in 1 sig succeeds |
+| Has Phantom extension + 0 balance | Click Buy | Path C | Deposit panel shows; send SOL; refresh → Path A appears |
+| Brand new user, no wallet | Click "Sign in" | Path D | Phantom Connect modal → Google/Apple sign in → embedded wallet → Stripe → swap → buy |
+
+Capture screenshots + tx signatures for each path. Update SESSION_HANDOFF.md with results.
+
+## Phase E acceptance gate
+
+- 4 path tests pass on devnet
+- `npx tsc --noEmit` clean
+- `npm run test` all green (≥316 tests + the new wallet-state-detector test ≥6 cases = ≥322 total)
+- `npm run build` clean, all 4 path components show up in build output
+- Frozen-source check: only Phase A's `WalletProviders.tsx` edit + new `/api/r/wallet-balances/[pubkey]/route.ts` should appear in v1-area diff
+- D-078 added to DESIGN_DECISIONS.md (Phantom Connect over Privy)
+
+## Risks specific to the amendment
+
+1. **`useSolana()` return shape.** The Phantom React SDK's `useSolana()` hook may return signer methods differently than `@solana/wallet-adapter-react`'s `useWallet()`. The `useUnifiedSigner()` adapter is the abstraction layer; if the Phantom hook returns a different transaction-signing API (e.g. callback-based vs method-based), the adapter needs to bridge. Read `node_modules/@phantom/react-sdk/dist/index.d.ts` after install and adjust accordingly.
+
+2. **Phantom Portal app registration.** Phantom Connect requires a registered app + whitelisted redirect URL (set at https://phantom.com/portal). User needs to do this manually before Phase A executes successfully. Set up devnet and prod app IDs separately.
+
+3. **`useSearchParams` in callback page suspense boundary.** Next 15 App Router requires `useSearchParams()` to be inside a `<Suspense>` boundary. The PhantomAuthCallback wrapping pattern above handles this; verify during smoke test.
+
+4. **Token balance fetch latency.** `getParsedTokenAccountsByOwner` can be 200-800ms on devnet. SmartBuyPanel shows "Checking your wallet…" during this — make sure the loading state is not too jarring. Plan 3 can cache balances in component state across visits.
+
+5. **Deposit panel race condition** (Path C). If the user deposits SOL but the page hasn't been refreshed yet, the next click might go through Path B (USDC) or stale Path C. The auto-refresh polling mitigates; the user can also manually refresh.
+
+6. **Path B requires the bundle-tx helper to accept arbitrary input mints.** Original Plan 2.5 Phase C's `buildBundleTx` hardcodes USDC as the input. Extend it to accept `inputMint: string` and pass through to Jupiter's quote API. This is a 5-line change inside `bundle-tx.ts`.
+
+## Out of scope for the amendment (deferred to Plan 3 or later)
+
+- QR-code rendering on Path C (just address + copy in MVP)
+- Auto-refresh polling on Path C (manual refresh in MVP)
+- Path B for tokens other than USDC/USDT (BONK, etc. — Plan 3)
+- Custom slippage settings for Path B
+- Embedded wallet → wallet-adapter "graduation" flow (export to Phantom extension)
+- Phantom Portal app provisioning automation (manual setup in MVP)
