@@ -345,3 +345,137 @@ Forked v1 program into `programs/raffle-v2/`. Three deltas only:
 
 ### Open items
 - Mainnet deploy gated on (a) audit sign-off and (b) legal jurisdictional wrapper (deferred per user, "I'll check later").
+
+---
+
+## Continuation prompt for the next session (user-authored)
+
+> You are continuing work on the Tombola Raffle-as-a-Service (RaaS) pivot. This is a Solana parimutuel raffle protocol pivoting from single-tenant product to white-label RaaS infrastructure for streamers / influencers / casinos / exchanges.
+>
+> # Repo layout
+>
+> - **Project Tombola** (Anchor program + SDK): `/Users/marwanchahboun/Desktop/Project Tombola/`
+>   - Active worktree branch `claude/priceless-bardeen-2557c5` at `.claude/worktrees/priceless-bardeen-2557c5/`
+> - **tombola-frontend** (Next.js 15 + React 19): `/Users/marwanchahboun/Desktop/tombola-frontend/` (on `main`, clean — Plan 2 not started)
+>
+> # Key docs (read these first, in order)
+>
+> 1. Spec: `docs/superpowers/specs/2026-05-13-raffle-as-a-service-design.md`
+> 2. Plan 1 (program v2): `docs/superpowers/plans/2026-05-13-program-v2.md` — **EXECUTED**
+> 3. Plan 2 (frontend MVP): `docs/superpowers/plans/2026-05-13-frontend-mvp.md` — **NOT STARTED**
+> 4. Plan 2.5 (on-ramp + swap): `docs/superpowers/plans/2026-05-13-onramp-swap.md` — **NOT STARTED**
+> 5. `PROTOCOL_SPEC.md`, `DESIGN_DECISIONS.md` (D-001..D-076+), `SESSION_HANDOFF.md` at project root
+>
+> # Status
+>
+> **Plan 1 COMPLETE** (14 commits, last is `04d6020`). New v2 program crate at `programs/raffle-v2/` (frozen-fork of v1):
+> - Program ID: `AVbducCFnioqM8j8S6DVe6xK3DS79Bf7ciVVv8d37XLQ`
+> - Three deltas vs v1: `PROTOCOL_FEE_BPS 50→100` (1%), `MAX_CREATOR_FEE_BPS 500→3000` (30%), new `void_invite_code` instruction
+> - 102 v2 program tests + 37 sdk-v2 unit tests all green
+> - v2 SDK at `sdk-v2/` (Codama-regen + handwritten `voidInviteCode`)
+> - Audit pack at `docs/audit/2026-05-13-v2-diff.md` — quote target $10-15k, 2-3 weeks
+> - v1 source FROZEN — zero modifications across all commits
+> - **Phase E (devnet deploy) DEFERRED** per user choice — not deployed yet
+>
+> **Recent change (made outside session — preserve, don't revert):** `programs/raffle-v2/src/state.rs` now has a third `AccessMode::PublicMode` variant (codes optional; `merkle_root` must be all-zero). This supersedes Plan 2's Risks §3 workaround that used "WhitelistMode + zero merkle root" to represent Public mode. Plan 2 and 2.5 need updating to use real `PublicMode` variant instead — verify create_private_pool handler accepts it and add a buy_ticket_public_mode instruction if missing.
+>
+> # Hard constraint (still in effect)
+>
+> **Don't alter `programs/raffle/`, `sdk/`, `vendor/sdk/`, or existing `tombola-frontend/src/app/*` and `src/components/*` files.** All work additive. Permitted edits: `Anchor.toml` (additive), `tsconfig.json` (additive paths), new `src/middleware.ts`, and `src/components/WalletProviders.tsx` (conditional wrap).
+>
+> # Open decisions from prior session (USER ACTION NEEDED)
+>
+> 1. **Embedded wallet provider**: prior plan said Privy but user pushed back on cost ($0.05/MAU after 1k). Open question — switch to **Phantom Embedded** instead (probably free + Phantom brand recognition)? Verify current pricing at https://docs.phantom.com/phantom-embedded-wallets before committing.
+> 2. **Smart buy routing**: Plan 2.5 only covers card → USDC → swap path. User wants four paths based on wallet state:
+>    - A. Has wallet + has SOL → direct buy (cheapest, already in Plan 2)
+>    - B. Has wallet + has USDC/USDT → Jupiter swap from in-wallet balance → buy
+>    - C. Has wallet + 0 balance + has SOL elsewhere → "Deposit SOL to this address" panel
+>    - D. No wallet at all → embedded wallet (Phantom Embedded) + card flow
+> 3. **Plan 2.5 edit vs Plan 2.6**: should the smart-routing additions go inline into Plan 2.5 or be a new Plan 2.6 doc? My pending recommendation was inline edit.
+>
+> # Project conventions (user feedback memory — non-negotiable)
+>
+> - **TDD discipline always**: RED → GREEN per instruction. Validate negative tests by deliberately breaking impl.
+> - **Log non-obvious decisions in DESIGN_DECISIONS.md** with WHY + alternatives rejected.
+> - **Hygiene gate before claiming done**: `cargo fmt --check` + `cargo clippy --all-targets -- -D warnings` + `cargo test` (not just tests).
+> - **AskUserQuestion on real decisions** — don't silently choose.
+> - **Terse + technical communication**: short, direct, fragments OK, file paths + line numbers. No narration of internal deliberation.
+> - **Commit conventions**: atomic per task, prefix `feat(raffle-v2)`, `feat(raas)`, `test(...)`, `docs(...)`, `chore(...)`. Include `Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>` trailer.
+>
+> # Stack of record
+>
+> - Anchor 1.0.2, Solana CLI 3.1.14 (Agave), Rust 1.89.0, LiteSVM 0.10
+> - Next.js 15.5.18, React 19.1.0, Tailwind 4 (theming via globals.css `@theme inline`, NO tailwind.config.ts)
+> - @solana/kit 6.9, @solana/wallet-adapter-react 0.15.39, Upstash Redis KV
+> - Jupiter Swap API v6 (free public endpoint), Stripe Crypto Onramp (1.5% + $0.30)
+>
+> # Next action options
+>
+> 1. Update Plan 2 to use new on-chain `AccessMode::PublicMode` variant (replace "WhitelistMode + zero root" workaround). May require additional program work (new `buy_ticket_public_mode` instruction) — check state of `programs/raffle-v2/src/instructions/`.
+> 2. Resolve Phantom Embedded vs Privy decision via web fetch of current Phantom Embedded docs/pricing.
+> 3. Extend Plan 2.5 inline with smart-routing surface (4 buy paths).
+> 4. Write Plan 3 (frontend depth: Whitelisted mode UI, void codes, recurring, operator admin, full creator dashboard).
+> 5. Execute Plan 2 (subagent-driven, ~18 tasks). Hasn't started.
+>
+> Ask the user which to do first if not specified.
+>
+> # How to operate
+>
+> Use the `superpowers:using-superpowers` skill conventions. Use `subagent-driven-development` for any plan execution. Skill is mandatory — invoke before any creative or planning work.
+
+---
+
+## ⚠️ Reconciliation: actual state as of last commit on `claude/priceless-bardeen-2557c5` (2026-05-13 late session)
+
+The continuation prompt above is a snapshot from an earlier checkpoint. Several items advanced past that snapshot during the latest session — read this section BEFORE following any "next action" from the prompt above.
+
+### Plan 1.5 (v2 PublicMode amendment) — EXECUTED in this session
+
+A new plan was written and executed: [docs/superpowers/plans/2026-05-13-program-v2-public-mode.md](docs/superpowers/plans/2026-05-13-program-v2-public-mode.md).
+
+Result: the v2 program natively supports `AccessMode::PublicMode` (variant 2) with a dedicated `buy_ticket_public_mode` instruction — no Whitelisted PDA required, no Merkle proof, single-sig buys. This **resolves the "buy_ticket_public_mode if missing" item** in Continuation prompt §Status and the Plan 2 Risks §3 workaround it references.
+
+Commits on `claude/priceless-bardeen-2557c5` past `04d6020`:
+- `1b0040d` Add `AccessMode::PublicMode` variant
+- `6270aee` Add `MerkleRootMustBeZeroForPublic` (6025) + `PoolNotInPublicMode` (6026) errors
+- `dcd39e1` Enforce zero `merkle_root` for PublicMode at create time
+- `675cb8b` New `buy_ticket_public_mode` instruction + 8 tests
+- `5bb2232` SDK v2 regen + `RaffleClient.buyTicketPublicMode`
+- `466bb3f` Audit pack Change 4 + D-077
+- `ce0e221` Doc fixes from final code review (error name corrections)
+
+Program test count is now **110** (102 base + 8 public_mode). SDK v2 unit tests now **38** (37 + 1 new). v1 still frozen.
+
+### Plan 2 (frontend MVP) — PARTIALLY EXECUTED in this session
+
+Branch `raas/plan-2-frontend-mvp` in `tombola-frontend` (NOT `main`). 18 commits (`46b7855` → `ab379f9`) covering Phases A through D + G of [docs/superpowers/plans/2026-05-13-frontend-mvp.md](docs/superpowers/plans/2026-05-13-frontend-mvp.md). Includes:
+
+- Tenant data layer (KV CRUD, slug helpers, pool attribution) + 32 unit tests
+- Middleware `/r/[tenant]/*` resolver + tenant layout with CSS-var hydration
+- Onboarding wizard (`/r/onboard`) — wallet → brand → style → review, auto-approve, rate-limited
+- Tenant public landing + admin stub
+- Create-pool wizard wired to `sdk-v2.createPrivatePool` with `accessMode: PublicMode`
+- Branded pool detail + `FeeBreakdownPanel` (1% protocol + creator fee, from on-chain values)
+- **Standalone `BrandedBuyButton`** targeting v2 SDK directly (does NOT wrap frozen v1 `BuyTicketPrivateButton`)
+- OG image route per pool + metadata wiring
+- Hex-color regex validation on tenant creation (CSS injection mitigation — resolves a Plan 2 final-review finding)
+- Pool attribution authorization (on-chain `pool.creator == tenant.owner_wallet` — resolves another Plan 2 final-review finding)
+
+Frontend test count: **333** passing (up from 283 on `main`). v1 source files in tombola-frontend: **zero modifications**.
+
+### What's actually still NOT DONE (overrides "next action options" in the prompt above)
+
+1. **Plan 2 Task 18: Manual UAT.** Still requires v2 (with v2.1 PublicMode amendment) deployed to devnet. Run Plan 1 Phase E + a v2.1 redeploy first.
+2. **v2.1 re-audit delta** ($5-8k, 2-3 weeks parallel). Required before mainnet.
+3. **Plan 3** (frontend depth): Whitelisted mode UI, void codes UI, recurring raffles, operator admin, full creator dashboard, friends invite, winner-card OG, anti-abuse limit enforcement. Not yet written.
+4. **Plan 2.5 (on-ramp + swap):** doc was committed (`94cd22c`) but NOT executed. Embedded-wallet decision (Phantom Embedded vs Privy) still open. Smart-routing 4-paths design still pending. The continuation prompt's "Open decisions 1-3" remain unresolved.
+
+### Read order for new sessions
+
+1. This SESSION_HANDOFF.md (the section you're reading right now)
+2. The user's "Continuation prompt" above (with this reconciliation in mind — several "NOT STARTED" claims are now stale)
+3. [docs/superpowers/specs/2026-05-13-raffle-as-a-service-design.md](docs/superpowers/specs/2026-05-13-raffle-as-a-service-design.md)
+4. [docs/superpowers/plans/2026-05-13-program-v2.md](docs/superpowers/plans/2026-05-13-program-v2.md)
+5. [docs/superpowers/plans/2026-05-13-program-v2-public-mode.md](docs/superpowers/plans/2026-05-13-program-v2-public-mode.md) (Plan 1.5)
+6. [docs/superpowers/plans/2026-05-13-frontend-mvp.md](docs/superpowers/plans/2026-05-13-frontend-mvp.md) (Plan 2 — partially executed)
+7. [docs/superpowers/plans/2026-05-13-onramp-swap.md](docs/superpowers/plans/2026-05-13-onramp-swap.md) (Plan 2.5 — not executed)
