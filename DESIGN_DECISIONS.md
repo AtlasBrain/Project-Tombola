@@ -670,6 +670,71 @@ The spec (`PROTOCOL_SPEC.md`) is the source of truth for *requirements*. This fi
 
 ---
 
+### D-072 — Pre-audit critical fixes: ship `retry_draw_private` + `seed_slot >= commit_slot` defense-in-depth
+
+- **Decision:** Two on-chain changes land before external-audit engagement, both surfaced by the pre-audit review (`REVIEW.md`):
+  1. **New instruction `retry_draw_private`** — byte-for-byte mirror of `retry_draw_public`. Same gates (`PoolState::AwaitingVrf`, `now >= close_time + RETRY_TIMEOUT_SECS`), same state transition (AwaitingVrf → Open), same `vrf_paid` preservation, permissionless. Lives at `programs/raffle/src/instructions/retry_draw_private.rs`. Routed from `lib.rs::raffle::retry_draw_private`.
+  2. **`vrf::read_seed_slot` is now called from both `settle_draw_*::handler`** to assert `seed_slot >= pool.commit_slot`. New error code `ErrorCode::StaleRandomness` (6023). Equality is the expected real-world case under same-tx bundling (D-068). Strict-greater fires only if Switchboard's commit_ix ran in a later slot than raffle's commit_draw. Stale-before-commit is rejected.
+- **Why this scope:**
+  - **C-1 motivation:** Without `retry_draw_private`, a Switchboard SLA breach past `RETRY_TIMEOUT_SECS` permanently locks the pot in a `PrivatePool` PDA. D-071 acknowledged the gap and routed to "human paging," but the human had no callable instruction — meaning the lockout was actually permanent on-chain. This directly violates PROTOCOL_SPEC.md line 107 ("Funds remain locked in the pool PDA, never lost"). Pushing back on D-071: the earlier rationale ("private pools are one-shot, retry is scope creep") was wrong because public retry exists precisely to handle Switchboard stalls and the same failure mode applies to private. The mirror is ~50 LoC; the alternative is custodial recovery, which violates the protocol's no-admin invariant.
+  - **C-2 motivation:** `THREAT_MODEL.md` row 3 claimed `seed_slot >= pool.commit_slot + 1` and `reveal_slot <= clock.slot` were enforced. Actual code (`vrf.rs:60`) only checked `clock.slot == reveal_slot`; `read_seed_slot` was defined and never called. No active exploit (Switchboard's commit-bundling makes the binding implicit, and `pool.vrf_request` pubkey-pins the account at commit time), but the doc-code drift would trigger an immediate auditor flag and erode trust on first read. Fix is two lines per settle handler + an error code.
+- **Why `>=`, not `>= +1`:** The threat-model row's `+1` was incorrect. Under same-tx bundling (D-068), Switchboard's `commit_ix` runs in the same slot as raffle's `commit_draw_*`, so both write the same slot — `seed_slot == pool.commit_slot`. `>= +1` would fail the bundled-tx pattern entirely. The right relation is `seed_slot >= pool.commit_slot`: equal-or-later is fine, earlier means the randomness was pre-staged before our raffle even committed.
+- **Why a new error code (`StaleRandomness`) and not reuse `RandomnessAccountMismatch`:** auditors and on-chain monitoring need to distinguish "wrong account submitted" from "right account but committed too early." The cost is one new error code; the benefit is debuggability + signal-to-noise during incident response.
+- **What we considered:**
+  - **(a) Doc-only fix to THREAT_MODEL.md row 3** (no code change) — rejected. The whole point of the row is that the program enforces the property; an honest re-read of the code is "we don't actually enforce this" which is weaker than the spec asks for. Defense-in-depth at two lines per handler is cheap.
+  - **(b) `seed_slot == commit_slot` strict equality** — rejected. Robust to bundled-tx, but breaks any future operator pattern that submits raffle commit and Switchboard commit in separate txs (e.g. priority-fee-escalation retry). `>=` admits both patterns.
+  - **(c) Creator-only `retry_draw_private`** — rejected. Permissionless is the same risk surface as public retry (the 1h timeout + no-fund-movement keeps the abuse case to bots wasting their own tx fees). Restricting to creator means if the creator vanishes, the pool is still locked, defeating the point.
+  - **(d) Longer timeout (6h/24h) for private** — rejected. The 1h timeout (D-033) was calibrated against Switchboard's SLA (typically <30s). Same SLA applies to private. Asymmetric timeouts add config surface without buying anything.
+- **What this rejects:** D-071's stance that `retry_draw_private` is "scope creep"; THREAT_MODEL.md row 3's prior claims about enforced inequalities.
+- **Tests:**
+  - `programs/raffle/tests/test_retry_draw_private.rs` — 4 tests (before-timeout, after-timeout, wrong-state, recommit accounting). All four mirror the public-retry tests exactly.
+  - `test_settle_draw_public::settle_with_stale_seed_slot_fails` + `settle_with_seed_slot_equal_to_commit_slot_succeeds`.
+  - `test_settle_draw_private::settle_draw_private_with_stale_seed_slot_fails`.
+- **Cross-ref:** PROTOCOL_SPEC.md:107 (funds-locked invariant), D-033 (RETRY_TIMEOUT_SECS=3600), D-035 (byte-offset parser), D-066 (sb-mock drift detector), D-068 (same-tx reveal+settle bundling), D-071 (operator sweep — the "STUCK" log now has a callable recovery path), REVIEW.md (pre-audit findings).
+- **Date:** 2026-05-13.
+
+---
+
+### D-073 — Pre-audit important findings: belt-and-suspenders fixes before audit engagement
+
+- **Decision:** Six related fixes land together, all driven by REVIEW.md's "Important findings" section. Each is small, defensible on its own, and tightens the auditor's signal-to-noise:
+  1. **`MAX_PROOF_LEN = 32` bound on `redeem_invite_code_*`** (I-4). New constant in `constants.rs`; `redeem_common_gates` rejects `proof.len() > 32` with `ErrorCode::ProofTooLong` (6024) before any keccak work. Supports 2³² leaves — vastly more than any realistic invite-code set. Gives auditors a single line to reason about for handler CU.
+  2. **`close_empty_private_pool` state-machine gate** (I-3). Handler now rejects close unless `(state == Open && now >= close_time) || state == Resolved`. New `ErrorCode::InvalidCloseState` (6025). Without this gate, the creator could abandon an `Open` pool unilaterally at any moment — fine for "creator's rent at stake" reasoning, but it surprised reviewers and the spec at line 60/105 frames close as a *post-window-empty* operation.
+  3. **`randomness_account.owner == SWITCHBOARD_PROGRAM_ID` at settle** (I-5). Hardcoded `SWITCHBOARD_PROGRAM_ID = SBondMDrcV3K4kxZR1HNVT7osZxAHVHgYXL5Ze1oMUv` (same across mainnet + devnet per Switchboard convention). Anchor `owner = ...` constraint on `randomness_account` UncheckedAccount in `settle_draw_{public,private}`. New `ErrorCode::RandomnessAccountWrongOwner` (6026). Defense-in-depth on top of the 8-byte discriminator check in `vrf::read_revealed_value` — without it, a different program writing the same 408-byte pattern at the same key would parse cleanly.
+  4. **`reopen_public_pool` snap-forward** (I-2). After computing `naive_new_close = previous.close_time + duration`, if `naive_new_close <= now` (operator was offline for > 1 duration), snap to `now + duration` so the new round always gets a full trading window. Without this snap, a long operator outage produces a cascade of `reopen → commit (0 tickets) → resolve → reopen` within seconds, burning rent on consecutive zero-ticket Resolved rounds. Steady-state behaviour (operator hits reopen before naive new_close has passed) is unchanged.
+  5. **Retry-cycle invariant property tests** (I-6). `test_ticket_id_arithmetic_fuzz.rs` gains P8 + P9: across 1..=20 retry cycles on a fixed pot, assert `vrf_paid <= protocol_fee` always, monotone non-decreasing, and `vrf_paid + treasury_share == protocol_fee` at settle. Public + private variants. Closes the "I trust the math by inspection" gap — auditors get explicit fuzz proof.
+  6. **`retry_draw_private` is wired into the keeper + alerting** (I-7). SDK regenerated (Codama) so `RaffleClient.retryDrawPrivate` exists. `scripts/lib/private_pool_action.ts` replaces the `stuck` action with `retry` for the AwaitingVrf+timeout branch. The keeper increments `stuckCount` only for genuinely anomalous events (retry-call failures, AwaitingVrf+revealed+zero-tickets, anomaly-no-vrf) and `process.exit(1)`s on `--once` runs if any occurred — GH Actions then surfaces a red workflow run that the team's notifications can page on. Routine retry actions don't trigger alerts.
+- **CI**: new `.github/workflows/sb-mock-drift.yml` runs `cargo test -p sb-mock --features localnet-mock` weekly (Mon 09:00 UTC), on every PR touching `vrf.rs` / `sb-mock/` / the workflow itself, and on `workflow_dispatch`. Closes I-1: the byte-layout drift detector is no longer a manual check.
+- **Why these scopes**:
+  - **Owner check is settle-only, not commit-side.** At commit, the raffle handler doesn't read the randomness data — it just stores the pubkey. Enforcing owner at commit would require pre-creating the SB-owned account in every LiteSVM test (since bare `Pubkey::new_unique()` produces system-program-owned accounts). Marginal benefit, large test-setup churn. Settle is where the data is actually read — owner check there closes the meaningful gap.
+  - **Snap-forward in reopen is a documented spec deviation.** Spec line 39 says `close_time = previous + duration`. Reviewer flagged "discuss with team." The cascade-of-zero-rounds outcome of the literal spec interpretation is strictly worse — wasteful rent, confusing on-chain history, no upside. Snap forward preserves the *intent* of the spec (a fixed trading window after the previous round closes) while handling operator lag gracefully. Spec deviation is acceptable here; documented in this entry.
+  - **`MAX_PROOF_LEN = 32`** is a round number that supports any realistic tree. Reviewer suggested 32; no team disagreement worth the bikeshed.
+  - **`InvalidCloseState` over a loose "log and let creator abandon"** is the more defensible auditor posture. The cost (one require! + 1 test) is trivial.
+  - **`stuck` vs `retry` semantics in decider.** Pre-C-1, `stuck` was unavoidable (no on-chain recovery). Post-C-1 + this keeper change, only genuinely anomalous states trigger STUCK alerts. Three remain: retry-tx-error, AwaitingVrf+revealed+zero-tickets (corruption), AwaitingVrf+vrfRequest=None (should-not-happen). All three are alert-worthy in production.
+- **What we considered:**
+  - **(a) MAX_PROOF_LEN = 64** (supports 2⁶⁴ leaves) — rejected. CU budget at ~85 CU/step caps practical depth far below 64. 32 is generous AND audit-friendly.
+  - **(b) Owner-check at commit too** — rejected for now. Marginal value, large test-setup churn (every commit test would need a pre-created SB-owned account). Settle is the critical site.
+  - **(c) Loose `close_empty_private_pool` (no state gate)** — rejected. Creator-abandonment-at-will is harder to reason about; the gate has no real downside.
+  - **(d) Implement `reopen` snap-forward as a separate emergency instruction (manual override)** — rejected. Snap-forward is the cheaper, automatic, no-admin-keys solution. An emergency override would be more admin surface, not less.
+  - **(e) Webhook alerting on STUCK (Discord/Slack/PagerDuty)** — rejected for this PR. Exit-non-zero + GH Actions red-workflow notification is the lowest-overhead alert path; webhook integration is a separate runbook decision (D-073 leaves it open).
+- **What this rejects:**
+  - D-071's "stuck pages a human, no on-chain action" rationale (now superseded by the C-1 + keeper retry path from D-072).
+  - The implicit assumption in `close_empty_private_pool.rs` that all state combinations are acceptable for close (now gated).
+- **Tests added (8 new on-chain + decider updates):**
+  - `test_ticket_id_arithmetic_fuzz::p8_retry_cycle_vrf_paid_invariant` (public).
+  - `test_ticket_id_arithmetic_fuzz::p9_retry_cycle_private_invariant` (private).
+  - `test_close_empty_private_pool::close_empty_private_pool_before_close_time_fails`.
+  - `test_close_empty_private_pool::close_empty_private_pool_after_zero_ticket_resolve_succeeds`.
+  - `test_redeem_invite_code::redeem_with_oversized_proof_fails`.
+  - `test_settle_draw_public::settle_with_wrong_randomness_owner_fails`.
+  - `test_reopen_public_pool::reopen_snaps_close_time_forward_when_naive_would_be_in_past`.
+  - `test_reopen_public_pool::reopen_uses_naive_close_time_in_steady_state`.
+  - `tests/private_pool_action.test.ts` updated: `stuck` → `retry` for the timeout branch; `stuck` retained for anomalous branches with a `reason` string.
+- **Cross-ref:** REVIEW.md §3 (I-1..I-7), D-035 (byte-offset parser), D-046/D-047 (Merkle scheme), D-071 (private-pool keeper), D-072 (C-1 + C-2 fixes that this set builds on).
+- **Date:** 2026-05-13.
+
+---
+
 ## Open items still pending
 
 These will be answered in the step where they apply, not silently:

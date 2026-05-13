@@ -43,9 +43,13 @@
 //                                          creator's signature; daemon can't)
 //   AwaitingVrf + reveal landed    → SETTLE (settle_draw_private, three-way
 //                                            payout to winner/treasury/creator)
-//   AwaitingVrf + 1h elapsed       → STUCK (no retry_draw_private exists in
-//                                            the protocol; logs loudly so the
-//                                            human operator team is paged)
+//   AwaitingVrf + 1h elapsed       → RETRY via retry_draw_private (D-072 /
+//                                            D-073 — resets to Open so the
+//                                            next sweep can recommit). If the
+//                                            retry call itself errors, the
+//                                            keeper increments stuckCount and
+//                                            exits non-zero so GH Actions
+//                                            surfaces a red workflow run.
 //   Resolved                       → SKIP (private pools are one-shot, no
 //                                            reopen)
 //
@@ -223,6 +227,14 @@ console.log(
 // CLI flag: skip private-pool sweep (e.g. when running a public-only smoke).
 const skipPrivate = process.argv.includes("--no-private");
 
+// D-073 / I-7: counter for genuinely anomalous events (retry-call failures,
+// AwaitingVrf+revealed+zero-tickets defensives, anomaly-no-vrf). The keeper
+// exits non-zero at the end of an --once run if this is > 0, so the GH
+// Actions workflow surfaces a red run that the team's notifications can
+// page on. Routine "RETRY needed" actions are NOT counted here — those are
+// recoverable on-chain and don't warrant an alert.
+let stuckCount = 0;
+
 for (;;) {
   const tickStart = Date.now();
   for (const poolType of [
@@ -251,6 +263,14 @@ for (;;) {
   const elapsed = Date.now() - tickStart;
   const sleepFor = Math.max(0, intervalMs - elapsed);
   await sleep(sleepFor);
+}
+
+if (stuckCount > 0) {
+  console.error(
+    `[draw] ${stuckCount} STUCK event(s) detected this run — exiting 1 ` +
+      `so the workflow surfaces a red run (D-073 / I-7).`,
+  );
+  process.exit(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -483,9 +503,9 @@ async function reopen(poolType: PoolTypeValue, tag: string): Promise<void> {
 //   - skip Open + zero-tickets (closeEmpty requires creator signer; daemon
 //     can't perform this, just logs and waits for the creator)
 //   - drive Open+closed → COMMIT, AwaitingVrf+revealed → SETTLE
-//   - AwaitingVrf + 1h elapsed: log "stuck" (no on-chain retry path for
-//     private pools — protocol-level limitation; the human operator team is
-//     the only recovery option)
+//   - AwaitingVrf + 1h elapsed: call retry_draw_private (D-072 / D-073).
+//     Pot stays in the pool PDA; the next sweep recommits. If the retry tx
+//     itself fails, that's a genuine STUCK event — keeper exits non-zero.
 
 const PRIVATE_POOL_SIZE = 216n; // 8 disc + 208 fields, verified on devnet
 
@@ -582,21 +602,42 @@ async function tickPrivatePool(
     case "poll":
       console.log(
         `[draw] ${tag} state=AwaitingVrf vrf=${short(action.vrfReq)} → POLL ` +
-          `(${action.secsToTimeout}s to stuck)`,
+          `(${action.secsToTimeout}s to retry)`,
       );
+      return;
+    case "retry":
+      try {
+        await retryPrivate(poolAddr, tag);
+      } catch (e) {
+        stuckCount += 1;
+        console.error(
+          `[draw] ${tag} STUCK: retry_draw_private failed: ${(e as Error).message}`,
+        );
+      }
       return;
     case "stuck":
-      console.error(
-        `[draw] ${tag} STUCK: AwaitingVrf > retry_timeout with no reveal. ` +
-          `Private pools lack retry_draw_private; manual operator action required.`,
-      );
+      stuckCount += 1;
+      console.error(`[draw] ${tag} STUCK (anomalous state): ${action.reason}`);
       return;
     case "anomaly-no-vrf":
-      console.warn(
-        `[draw] ${tag} state=AwaitingVrf but vrfRequest=None — anomalous`,
+      stuckCount += 1;
+      console.error(
+        `[draw] ${tag} STUCK: AwaitingVrf but vrfRequest=None — anomalous`,
       );
       return;
   }
+}
+
+async function retryPrivate(poolAddr: Address, tag: string): Promise<void> {
+  console.log(
+    `[draw] ${tag} → RETRY (1h elapsed, no reveal — resetting to Open)`,
+  );
+  const ix = await client.retryDrawPrivate({
+    caller: operatorSigner,
+    pool: poolAddr,
+  });
+  const sig = await sendKitTx([ix]);
+  console.log(`[draw] ${tag} retry_draw_private tx=${sig}`);
 }
 
 async function commitPrivate(

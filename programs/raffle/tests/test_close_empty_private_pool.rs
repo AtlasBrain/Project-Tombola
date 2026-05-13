@@ -28,9 +28,19 @@ use {
 };
 
 const ERR_NON_EMPTY_POOL: u32 = 6022;
+const ERR_INVALID_CLOSE_STATE: u32 = 6025;
 const SYSTEM_PROGRAM_ID: Pubkey = solana_pubkey::pubkey!("11111111111111111111111111111111");
 
 const SAMPLE_CODES: [&[u8]; 4] = [b"a-code", b"b-code", b"c-code", b"d-code"];
+const PRIVATE_DURATION_SECS: i64 = 24 * 60 * 60;
+
+/// Fast-forward the LiteSVM clock past the private pool's close_time so
+/// `close_empty_private_pool` is allowed by the D-073 state gate.
+fn fast_forward_past_close(svm: &mut litesvm::LiteSVM) {
+    let mut clock = svm.get_sysvar::<anchor_lang::solana_program::clock::Clock>();
+    clock.unix_timestamp = TEST_CLOCK_UNIX + PRIVATE_DURATION_SECS + 1;
+    svm.set_sysvar(&clock);
+}
 
 fn fails_with_anchor_error(result: litesvm::types::TransactionResult, expected_code: u32) -> bool {
     match result {
@@ -96,6 +106,7 @@ fn close(
 fn close_empty_private_pool_refunds_rent_and_zeroes_account() {
     let (mut svm, creator) = svm_with_funded_deployer();
     let pool = make_private_pool(&mut svm, &creator, AccessMode::WhitelistMode);
+    fast_forward_past_close(&mut svm); // D-073: close only allowed past close_time
 
     let creator_before = svm.get_balance(&creator.pubkey()).unwrap();
     let pool_lamports_before = svm.get_balance(&pool).unwrap();
@@ -123,6 +134,7 @@ fn close_empty_private_pool_refunds_rent_and_zeroes_account() {
 fn close_empty_private_pool_by_non_creator_fails() {
     let (mut svm, creator) = svm_with_funded_deployer();
     let pool = make_private_pool(&mut svm, &creator, AccessMode::WhitelistMode);
+    fast_forward_past_close(&mut svm);
 
     let attacker = fresh_funded_buyer(&mut svm, 100_000_000);
     let result = close(&mut svm, pool, &attacker);
@@ -130,6 +142,57 @@ fn close_empty_private_pool_by_non_creator_fails() {
         result.is_err(),
         "non-creator must not be able to close (has_one constraint)"
     );
+}
+
+/// D-073: closing an `Open` pool before `close_time` is rejected. Previously
+/// the creator could abandon an Open pool unilaterally (no state gate). This
+/// test pins the new gate.
+#[test]
+fn close_empty_private_pool_before_close_time_fails() {
+    let (mut svm, creator) = svm_with_funded_deployer();
+    let pool = make_private_pool(&mut svm, &creator, AccessMode::WhitelistMode);
+    // Do NOT fast-forward — pool is still Open and within window.
+
+    let result = close(&mut svm, pool, &creator);
+    assert!(
+        fails_with_anchor_error(result, ERR_INVALID_CLOSE_STATE),
+        "expected InvalidCloseState (code {}) when closing Open pool before close_time",
+        ERR_INVALID_CLOSE_STATE,
+    );
+}
+
+/// D-073: closing a `Resolved` zero-ticket pool succeeds. Reached when a
+/// 0-ticket pool gets committed past close_time → commit_draw_private's
+/// zero-ticket fast-path transitions Open → Resolved without Switchboard.
+#[test]
+fn close_empty_private_pool_after_zero_ticket_resolve_succeeds() {
+    use raffle::{
+        accounts::CommitDrawPrivate as CommitAccs, instruction::CommitDrawPrivate as CommitArgs,
+    };
+    let (mut svm, creator) = svm_with_funded_deployer();
+    let pool = make_private_pool(&mut svm, &creator, AccessMode::WhitelistMode);
+    fast_forward_past_close(&mut svm);
+
+    // Trigger zero-ticket fast-path commit → state becomes Resolved.
+    let caller = fresh_funded_buyer(&mut svm, 100_000_000);
+    let ix = Instruction {
+        program_id: PROGRAM_ID,
+        accounts: CommitAccs {
+            pool,
+            randomness_account: Pubkey::new_unique(),
+            caller: caller.pubkey(),
+            system_program: SYSTEM_PROGRAM_ID,
+        }
+        .to_account_metas(None),
+        data: CommitArgs {}.data(),
+    };
+    let msg = Message::new_with_blockhash(&[ix], Some(&caller.pubkey()), &svm.latest_blockhash());
+    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&caller]).unwrap();
+    svm.send_transaction(tx).expect("zero-ticket commit");
+
+    // Now state is Resolved + total_tickets == 0 — close must succeed.
+    close(&mut svm, pool, &creator).expect("close from Resolved+empty state");
+    assert_eq!(svm.get_balance(&pool).unwrap_or(0), 0, "pool drained");
 }
 
 #[test]

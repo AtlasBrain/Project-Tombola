@@ -34,7 +34,10 @@ pub struct SettleDrawPrivate<'info> {
     #[account(mut, address = pool.creator)]
     pub creator: UncheckedAccount<'info>,
 
-    /// CHECK: validated by pubkey match + raw-bytes parse via crate::vrf.
+    /// CHECK: address-bound to `pool.vrf_request` in handler; owner-bound to
+    /// `SWITCHBOARD_PROGRAM_ID` here (D-073). See settle_draw_public for
+    /// rationale.
+    #[account(owner = SWITCHBOARD_PROGRAM_ID @ ErrorCode::RandomnessAccountWrongOwner)]
     pub randomness_account: UncheckedAccount<'info>,
 
     pub caller: Signer<'info>,
@@ -57,6 +60,13 @@ pub fn handler(ctx: Context<SettleDrawPrivate>) -> Result<()> {
         ctx.accounts.randomness_account.key(),
         bound,
         ErrorCode::RandomnessAccountMismatch
+    );
+
+    // Defense-in-depth: see settle_draw_public for rationale + D-072.
+    let seed_slot = vrf::read_seed_slot(&ctx.accounts.randomness_account.to_account_info())?;
+    require!(
+        seed_slot >= ctx.accounts.pool.commit_slot,
+        ErrorCode::StaleRandomness
     );
 
     let value = vrf::read_revealed_value(

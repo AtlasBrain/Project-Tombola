@@ -31,6 +31,7 @@ use {
 };
 
 const ERR_WRONG_WINNING_BATCH: u32 = 6012;
+const ERR_STALE_RANDOMNESS: u32 = 6023;
 const SYSTEM_PROGRAM_ID: Pubkey = solana_pubkey::pubkey!("11111111111111111111111111111111");
 
 const SAMPLE_CODES: [&[u8]; 4] = [b"a-code", b"b-code", b"c-code", b"d-code"];
@@ -454,5 +455,44 @@ fn settle_draw_private_with_zero_creator_fee_pays_only_winner_and_treasury() {
         creator_after - creator_before,
         0,
         "creator gets nothing when creator_fee_bps = 0"
+    );
+}
+
+/// C-2 / D-072: settle_draw_private must reject a randomness account whose
+/// `seed_slot` predates the pool's `commit_slot`. Mirrors the public-pool
+/// negative test.
+#[test]
+fn settle_draw_private_with_stale_seed_slot_fails() {
+    let mut setup = setup_committed_private_pool(4);
+    let reveal_slot = setup.commit_slot + 1;
+    let stale_seed_slot = setup.commit_slot - 1;
+    mock_switchboard_randomness(
+        &mut setup.svm,
+        setup.randomness_pk,
+        stale_seed_slot,
+        reveal_slot,
+        2,
+    );
+    set_test_slot(&mut setup.svm, reveal_slot);
+
+    let winner_pk = setup.buyers[2];
+    let winning_batch = batch_pda(&setup.pool, 2);
+    let creator_pk = setup.creator.pubkey();
+
+    let caller = fresh_funded_buyer(&mut setup.svm, 100_000_000);
+    let result = settle_private(
+        &mut setup.svm,
+        setup.pool,
+        winning_batch,
+        winner_pk,
+        setup.treasury,
+        creator_pk,
+        setup.randomness_pk,
+        &caller,
+    );
+    assert!(
+        fails_with_anchor_error(result, ERR_STALE_RANDOMNESS),
+        "expected StaleRandomness (code {}) when seed_slot < commit_slot",
+        ERR_STALE_RANDOMNESS,
     );
 }

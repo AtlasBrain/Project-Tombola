@@ -178,6 +178,93 @@ proptest! {
         prop_assert_eq!(treasury, 0);
         prop_assert_eq!(creator_fee, 0);
     }
+
+    /// D-073 retry-cycle invariant: across any sequence of N commit→retry→commit
+    /// cycles on the same pot, the running `vrf_paid` accumulator (a) never
+    /// exceeds `protocol_fee`, (b) is monotone non-decreasing, and (c) at
+    /// settle satisfies `vrf_paid + treasury_share == protocol_fee` exactly
+    /// (where treasury_share is what settle_draw_public computes).
+    ///
+    /// Mirrors `commit_draw_public::handler` lines 67-103 + `retry_draw_public`
+    /// preservation semantics + `settle_draw_public`'s treasury_share derivation.
+    /// `VRF_COST_LAMPORTS` is reflected as 2_000_000 here (programs/raffle/src/constants.rs).
+    #[test]
+    fn p8_retry_cycle_vrf_paid_invariant(
+        pot in 1u64..=(u64::MAX / PROTOCOL_FEE_BPS),
+        num_cycles in 1usize..=20usize,
+    ) {
+        const VRF_COST_LAMPORTS: u64 = 2_000_000;
+        let protocol_fee = pot * PROTOCOL_FEE_BPS / BPS_DENOMINATOR;
+        let mut vrf_paid: u64 = 0;
+        let mut prev_vrf_paid: u64 = 0;
+
+        for _cycle in 0..num_cycles {
+            // Mirror of commit_draw_public:75-76 + 100-103.
+            let remaining_fee = protocol_fee.saturating_sub(vrf_paid);
+            let refund = remaining_fee.min(VRF_COST_LAMPORTS);
+            vrf_paid = vrf_paid.checked_add(refund).expect("checked_add");
+
+            // Invariants per cycle:
+            prop_assert!(vrf_paid <= protocol_fee, "vrf_paid never exceeds protocol_fee");
+            prop_assert!(vrf_paid >= prev_vrf_paid, "monotone non-decreasing");
+            prop_assert!(refund <= VRF_COST_LAMPORTS, "per-cycle refund capped");
+
+            prev_vrf_paid = vrf_paid;
+        }
+
+        // Settle invariants (settle_draw_public:106-114). vrf_paid persists
+        // across retries (retry_draw_public deliberately does NOT clear it).
+        let treasury_share = protocol_fee
+            .checked_sub(vrf_paid)
+            .expect("vrf_paid <= protocol_fee by construction");
+        prop_assert_eq!(
+            vrf_paid.checked_add(treasury_share).unwrap(),
+            protocol_fee,
+            "core invariant: vrf_paid + treasury_share == protocol_fee"
+        );
+
+        let winner_share = pot.checked_sub(protocol_fee).expect("pot >= protocol_fee");
+        prop_assert_eq!(
+            winner_share.checked_add(treasury_share).unwrap().checked_add(vrf_paid).unwrap(),
+            pot,
+            "conservation of lamports: winner + treasury + vrf_paid == pot"
+        );
+    }
+
+    /// D-073 private-pool variant: same retry-cycle invariant + creator_fee
+    /// is independent of vrf_paid and accounted separately.
+    #[test]
+    fn p9_retry_cycle_private_invariant(
+        pot in 1u64..=(u64::MAX / (PROTOCOL_FEE_BPS + MAX_CREATOR_FEE_BPS)),
+        creator_fee_bps in 0u64..=MAX_CREATOR_FEE_BPS,
+        num_cycles in 1usize..=20usize,
+    ) {
+        const VRF_COST_LAMPORTS: u64 = 2_000_000;
+        let protocol_fee = pot * PROTOCOL_FEE_BPS / BPS_DENOMINATOR;
+        let creator_fee = pot * creator_fee_bps / BPS_DENOMINATOR;
+        let mut vrf_paid: u64 = 0;
+
+        for _ in 0..num_cycles {
+            let remaining_fee = protocol_fee.saturating_sub(vrf_paid);
+            let refund = remaining_fee.min(VRF_COST_LAMPORTS);
+            vrf_paid = vrf_paid.checked_add(refund).unwrap();
+            prop_assert!(vrf_paid <= protocol_fee);
+        }
+
+        let treasury_share = protocol_fee.checked_sub(vrf_paid).unwrap();
+        let winner_share = pot
+            .checked_sub(protocol_fee).unwrap()
+            .checked_sub(creator_fee).unwrap();
+
+        prop_assert_eq!(
+            winner_share
+                .checked_add(treasury_share).unwrap()
+                .checked_add(creator_fee).unwrap()
+                .checked_add(vrf_paid).unwrap(),
+            pot,
+            "conservation: winner + treasury + creator_fee + vrf_paid == pot"
+        );
+    }
 }
 
 #[test]

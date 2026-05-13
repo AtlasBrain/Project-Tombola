@@ -36,6 +36,7 @@ import {
   getBuyTicketPublicInstruction,
   getCommitDrawPublicInstruction,
   getSettleDrawPublicInstruction,
+  getRetryDrawPrivateInstruction,
   getRetryDrawPublicInstruction,
   getReopenPublicPoolInstruction,
   getCreatePrivatePoolInstruction,
@@ -526,6 +527,23 @@ export class RaffleClient {
         treasury: args.treasury,
         creator: args.creator,
         randomnessAccount: args.randomnessAccount,
+        caller: args.caller,
+      },
+      { programAddress: this.programId },
+    );
+  }
+
+  /** Reset a stuck private pool back to Open if Switchboard never reveals
+   *  within 1h of close_time. Permissionless (D-072 / D-073). Required for
+   *  recovery — without this the pot would be permanently locked in a
+   *  PrivatePool PDA after a Switchboard stall past RETRY_TIMEOUT_SECS. */
+  async retryDrawPrivate(args: {
+    caller: TransactionSigner;
+    pool: Address;
+  }): Promise<Instruction> {
+    return getRetryDrawPrivateInstruction(
+      {
+        pool: args.pool,
         caller: args.caller,
       },
       { programAddress: this.programId },

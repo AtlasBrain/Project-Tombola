@@ -1,0 +1,80 @@
+name: sb-mock-byte-layout-drift
+
+# Catches Switchboard On-Demand layout changes that would silently break
+# `programs/raffle/src/vrf.rs`'s raw-bytes parser (D-035, D-066, D-073).
+#
+# Runs:
+#   - weekly (Monday 09:00 UTC) — catches upstream Switchboard releases
+#   - on every PR that touches vrf.rs, the sb-mock program, or this workflow
+#   - on workflow_dispatch — manual trigger after a Switchboard upgrade
+#
+# Behaviour: build sb_mock.so under the `localnet-mock` feature, then run
+# `cargo test -p sb-mock --features localnet-mock` which loads sb_mock.so
+# in-process via LiteSVM, calls `create_randomness`, and asserts the
+# resulting 408-byte buffer is byte-for-byte equivalent to what the test
+# helper `mock_switchboard_randomness` produces. If they diverge, the test
+# fails and CI goes red — the on-chain `vrf.rs` parser's byte offsets are
+# stale and need updating.
+#
+# Failure response: bump the Switchboard crate version pin in
+# `programs/sb-mock/Cargo.toml`, re-derive the offsets, and update
+# `programs/raffle/src/vrf.rs` to match.
+
+on:
+  schedule:
+    - cron: "0 9 * * 1" # Mon 09:00 UTC
+  pull_request:
+    paths:
+      - "programs/raffle/src/vrf.rs"
+      - "programs/sb-mock/**"
+      - ".github/workflows/sb-mock-drift.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sb-mock-drift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drift-detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: rustup show
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}-sbmock
+
+      - name: Install Solana CLI
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/v3.1.14/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "yarn"
+
+      - name: Install JS dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Build raffle + sb-mock under localnet-mock feature
+        env:
+          NO_DNA: "1"
+        run: yarn build:local
+
+      - name: Run byte-layout drift detector
+        run: cargo test -p sb-mock --features localnet-mock -- --nocapture

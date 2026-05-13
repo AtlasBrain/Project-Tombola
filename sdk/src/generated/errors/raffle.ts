@@ -60,11 +60,20 @@ export const RAFFLE_ERROR__INVALID_MERKLE_PROOF = 0x1784; // 6020
 export const RAFFLE_ERROR__WRONG_ACCESS_MODE = 0x1785; // 6021
 /** NonEmptyPool: close_empty_private_pool requires total_tickets == 0 */
 export const RAFFLE_ERROR__NON_EMPTY_POOL = 0x1786; // 6022
+/** StaleRandomness: Randomness account's seed_slot is older than the pool's commit_slot */
+export const RAFFLE_ERROR__STALE_RANDOMNESS = 0x1787; // 6023
+/** ProofTooLong: Merkle proof length exceeds MAX_PROOF_LEN (32) */
+export const RAFFLE_ERROR__PROOF_TOO_LONG = 0x1788; // 6024
+/** InvalidCloseState: close_empty_private_pool requires Open+past-close OR Resolved state */
+export const RAFFLE_ERROR__INVALID_CLOSE_STATE = 0x1789; // 6025
+/** RandomnessAccountWrongOwner: Randomness account owner is not the Switchboard On-Demand program */
+export const RAFFLE_ERROR__RANDOMNESS_ACCOUNT_WRONG_OWNER = 0x178a; // 6026
 
 export type RaffleError =
   | typeof RAFFLE_ERROR__CREATOR_FEE_TOO_HIGH
   | typeof RAFFLE_ERROR__DURATION_TOO_LONG
   | typeof RAFFLE_ERROR__DURATION_TOO_SHORT
+  | typeof RAFFLE_ERROR__INVALID_CLOSE_STATE
   | typeof RAFFLE_ERROR__INVALID_CLOSE_TIME
   | typeof RAFFLE_ERROR__INVALID_MERKLE_PROOF
   | typeof RAFFLE_ERROR__INVALID_POOL_TYPE
@@ -77,9 +86,12 @@ export type RaffleError =
   | typeof RAFFLE_ERROR__POOL_NOT_CLOSED
   | typeof RAFFLE_ERROR__POOL_NOT_OPEN
   | typeof RAFFLE_ERROR__PREVIOUS_ROUND_NOT_RESOLVED
+  | typeof RAFFLE_ERROR__PROOF_TOO_LONG
   | typeof RAFFLE_ERROR__RANDOMNESS_ACCOUNT_MISMATCH
+  | typeof RAFFLE_ERROR__RANDOMNESS_ACCOUNT_WRONG_OWNER
   | typeof RAFFLE_ERROR__RANDOMNESS_NOT_READY
   | typeof RAFFLE_ERROR__RETRY_NOT_ELAPSED
+  | typeof RAFFLE_ERROR__STALE_RANDOMNESS
   | typeof RAFFLE_ERROR__TREASURY_MISMATCH
   | typeof RAFFLE_ERROR__UNAUTHORIZED
   | typeof RAFFLE_ERROR__WRONG_ACCESS_MODE
@@ -92,6 +104,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [RAFFLE_ERROR__CREATOR_FEE_TOO_HIGH]: `Creator fee exceeds the protocol cap (500 bps = 5%)`,
     [RAFFLE_ERROR__DURATION_TOO_LONG]: `Private pool duration exceeds the maximum (90 days)`,
     [RAFFLE_ERROR__DURATION_TOO_SHORT]: `Private pool duration is below the minimum (1 hour)`,
+    [RAFFLE_ERROR__INVALID_CLOSE_STATE]: `close_empty_private_pool requires Open+past-close OR Resolved state`,
     [RAFFLE_ERROR__INVALID_CLOSE_TIME]: `Close time must be strictly in the future`,
     [RAFFLE_ERROR__INVALID_MERKLE_PROOF]: `Merkle proof did not reconstruct the pool's stored root`,
     [RAFFLE_ERROR__INVALID_POOL_TYPE]: `Invalid pool type — must be 0..=3 (Weekly/Biweekly/Triweekly/Monthly)`,
@@ -104,9 +117,12 @@ if (process.env["NODE_ENV"] !== "production") {
     [RAFFLE_ERROR__POOL_NOT_CLOSED]: `Pool's close_time has not yet passed`,
     [RAFFLE_ERROR__POOL_NOT_OPEN]: `Pool is not in the Open state`,
     [RAFFLE_ERROR__PREVIOUS_ROUND_NOT_RESOLVED]: `Previous round must be in Resolved state before reopen`,
+    [RAFFLE_ERROR__PROOF_TOO_LONG]: `Merkle proof length exceeds MAX_PROOF_LEN (32)`,
     [RAFFLE_ERROR__RANDOMNESS_ACCOUNT_MISMATCH]: `Provided randomness account does not match the one stored at commit time`,
+    [RAFFLE_ERROR__RANDOMNESS_ACCOUNT_WRONG_OWNER]: `Randomness account owner is not the Switchboard On-Demand program`,
     [RAFFLE_ERROR__RANDOMNESS_NOT_READY]: `Randomness is not yet revealed for this slot`,
     [RAFFLE_ERROR__RETRY_NOT_ELAPSED]: `Retry timeout has not elapsed since close_time`,
+    [RAFFLE_ERROR__STALE_RANDOMNESS]: `Randomness account's seed_slot is older than the pool's commit_slot`,
     [RAFFLE_ERROR__TREASURY_MISMATCH]: `Treasury account does not match ProtocolConfig.treasury`,
     [RAFFLE_ERROR__UNAUTHORIZED]: `Caller is not the program upgrade authority`,
     [RAFFLE_ERROR__WRONG_ACCESS_MODE]: `Instruction does not match the pool's access mode`,

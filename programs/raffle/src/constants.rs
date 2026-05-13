@@ -57,3 +57,18 @@ pub const VRF_COST_LAMPORTS: u64 = 2_000_000;
 // `close_time` if the pool is still in `AwaitingVrf`. Switchboard SLA is
 // typically <30s, so 1h is comfortable margin.
 pub const RETRY_TIMEOUT_SECS: i64 = 3600;
+
+// Hard upper bound on Merkle proof length passed to `redeem_invite_code_*`
+// (D-073). 32 supports trees up to 2^32 leaves — vastly more than any
+// realistic invite-code set. Gives auditors a single line to reason about
+// for the redeem-handler CU budget. Trees deeper than this are rejected
+// with `ErrorCode::ProofTooLong` before any keccak work happens.
+pub const MAX_PROOF_LEN: usize = 32;
+
+// Switchboard On-Demand mainnet/devnet program ID. Single canonical address
+// across clusters per Switchboard convention (D-073). Used by
+// `settle_draw_*::handler` to assert that the `randomness_account` is owned
+// by Switchboard before the raw-bytes parser runs — defense-in-depth on top
+// of the 8-byte discriminator check (D-035).
+pub const SWITCHBOARD_PROGRAM_ID: Pubkey =
+    anchor_lang::pubkey!("SBondMDrcV3K4kxZR1HNVT7osZxAHVHgYXL5Ze1oMUv");

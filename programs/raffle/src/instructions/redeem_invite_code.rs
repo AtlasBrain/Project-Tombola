@@ -208,6 +208,12 @@ fn redeem_common_gates(
     let now = Clock::get()?.unix_timestamp;
     require!(now < pool.close_time, ErrorCode::PoolClosed);
 
+    // D-073: explicit upper bound on proof length. The keccak chain runs in
+    // ~85 CU per step, so the practical CU cap already limits depth to
+    // ~2300, but auditors prefer a hard explicit bound. 32 supports trees
+    // up to 2^32 leaves — vastly larger than any realistic invite-code set.
+    require!(proof.len() <= MAX_PROOF_LEN, ErrorCode::ProofTooLong);
+
     let leaf = merkle::hash_leaf(code);
     require!(
         merkle::verify_proof(leaf, proof, pool.merkle_root),

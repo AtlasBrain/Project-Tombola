@@ -142,6 +142,10 @@ export type SettleDrawPrivateAsyncInput<
   treasury: Address<TAccountTreasury>;
   /** creator-fee share (third payout split, the new bit vs settle_draw_public). */
   creator: Address<TAccountCreator>;
+  /**
+   * `SWITCHBOARD_PROGRAM_ID` here (D-073). See settle_draw_public for
+   * rationale.
+   */
   randomnessAccount: Address<TAccountRandomnessAccount>;
   caller: TransactionSigner<TAccountCaller>;
 };
@@ -256,6 +260,10 @@ export type SettleDrawPrivateInput<
   treasury: Address<TAccountTreasury>;
   /** creator-fee share (third payout split, the new bit vs settle_draw_public). */
   creator: Address<TAccountCreator>;
+  /**
+   * `SWITCHBOARD_PROGRAM_ID` here (D-073). See settle_draw_public for
+   * rationale.
+   */
   randomnessAccount: Address<TAccountRandomnessAccount>;
   caller: TransactionSigner<TAccountCaller>;
 };
@@ -359,6 +367,10 @@ export type ParsedSettleDrawPrivateInstruction<
     treasury: TAccountMetas[4];
     /** creator-fee share (third payout split, the new bit vs settle_draw_public). */
     creator: TAccountMetas[5];
+    /**
+     * `SWITCHBOARD_PROGRAM_ID` here (D-073). See settle_draw_public for
+     * rationale.
+     */
     randomnessAccount: TAccountMetas[6];
     caller: TAccountMetas[7];
   };
