@@ -1,5 +1,6 @@
 pub mod buy_ticket_private;
 pub mod buy_ticket_public;
+pub mod buy_ticket_public_mode;
 pub mod close_empty_private_pool;
 pub mod commit_draw_private;
 pub mod commit_draw_public;

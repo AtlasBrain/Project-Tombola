@@ -21,6 +21,7 @@ use anchor_lang::prelude::*;
 // `crate::__client_accounts_*` without re-exporting them externally.
 pub use instructions::buy_ticket_private::BuyTicketPrivate;
 pub use instructions::buy_ticket_public::BuyTicketPublic;
+pub use instructions::buy_ticket_public_mode::BuyTicketPublicMode;
 pub use instructions::close_empty_private_pool::CloseEmptyPrivatePool;
 pub use instructions::commit_draw_private::CommitDrawPrivate;
 pub use instructions::commit_draw_public::CommitDrawPublic;
@@ -38,6 +39,8 @@ pub use instructions::void_invite_code::VoidInviteCode;
 use instructions::buy_ticket_private::__client_accounts_buy_ticket_private;
 #[allow(unused_imports)]
 use instructions::buy_ticket_public::__client_accounts_buy_ticket_public;
+#[allow(unused_imports)]
+use instructions::buy_ticket_public_mode::__client_accounts_buy_ticket_public_mode;
 #[allow(unused_imports)]
 use instructions::close_empty_private_pool::__client_accounts_close_empty_private_pool;
 #[allow(unused_imports)]
@@ -203,6 +206,13 @@ pub mod raffle_v2 {
     /// model as the public flow (D-025).
     pub fn buy_ticket_private(ctx: Context<BuyTicketPrivate>, quantity: u64) -> Result<()> {
         super::instructions::buy_ticket_private::handler(ctx, quantity)
+    }
+
+    /// v2.1 addition: permissionless buy in a PublicMode private pool. No
+    /// Whitelisted PDA required. Same fee math + TicketBatch model as
+    /// buy_ticket_private.
+    pub fn buy_ticket_public_mode(ctx: Context<BuyTicketPublicMode>, quantity: u64) -> Result<()> {
+        super::instructions::buy_ticket_public_mode::handler(ctx, quantity)
     }
 
     /// Commits a private-pool round to a Switchboard randomness draw. Same
