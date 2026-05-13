@@ -49,6 +49,12 @@ pub fn handler(
         creator_fee_bps <= MAX_CREATOR_FEE_BPS,
         ErrorCode::CreatorFeeTooHigh,
     );
+    if access_mode == AccessMode::PublicMode {
+        require!(
+            merkle_root == [0u8; 32],
+            ErrorCode::MerkleRootMustBeZeroForPublic,
+        );
+    }
 
     let now = Clock::get()?.unix_timestamp;
     let close = now.checked_add(duration).ok_or(ErrorCode::Overflow)?;
