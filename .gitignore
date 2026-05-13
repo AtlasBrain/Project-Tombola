@@ -6,6 +6,7 @@ target/*
 !target/deploy
 target/deploy/*
 !target/deploy/raffle-keypair.json
+!target/deploy/raffle_v2-keypair.json
 
 # Cargo + Rust scratch
 **/*.rs.bk

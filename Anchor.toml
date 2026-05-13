@@ -21,9 +21,11 @@ skip-lint = false
 
 [programs.localnet]
 raffle = "qWyk54XHmEaRhYCuuhoEPKSWRnucyiUiVJGZJFvZB1M"
+raffle_v2 = "AVbducCFnioqM8j8S6DVe6xK3DS79Bf7ciVVv8d37XLQ"
 
 [programs.devnet]
 raffle = "qWyk54XHmEaRhYCuuhoEPKSWRnucyiUiVJGZJFvZB1M"
+raffle_v2 = "AVbducCFnioqM8j8S6DVe6xK3DS79Bf7ciVVv8d37XLQ"
 
 [provider]
 cluster = "localnet"

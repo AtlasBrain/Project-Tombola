@@ -2054,6 +2054,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "raffle_v2"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "litesvm",
+ "proptest",
+ "solana-account",
+ "solana-instruction",
+ "solana-keccak-hasher",
+ "solana-keypair",
+ "solana-message",
+ "solana-pubkey 3.0.0",
+ "solana-signer",
+ "solana-transaction",
+]
+
+[[package]]
 name = "rand"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
