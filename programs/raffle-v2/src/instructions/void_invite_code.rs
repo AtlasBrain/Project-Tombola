@@ -49,11 +49,7 @@ pub struct VoidInviteCode<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(
-    ctx: Context<VoidInviteCode>,
-    code: Vec<u8>,
-    proof: Vec<[u8; 32]>,
-) -> Result<()> {
+pub fn handler(ctx: Context<VoidInviteCode>, code: Vec<u8>, proof: Vec<[u8; 32]>) -> Result<()> {
     // Caller must be the pool's creator.
     require_keys_eq!(
         ctx.accounts.creator.key(),

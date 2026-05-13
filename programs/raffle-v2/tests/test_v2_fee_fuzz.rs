@@ -13,8 +13,10 @@ fn settle_split(pot: u64, creator_fee_bps: u64, vrf_paid: u64) -> (u64, u64, u64
     let creator_fee = pot.checked_mul(creator_fee_bps).unwrap() / BPS_DENOMINATOR;
     let treasury_share = protocol_fee.saturating_sub(vrf_paid);
     let winner_share = pot
-        .checked_sub(protocol_fee).unwrap()
-        .checked_sub(creator_fee).unwrap();
+        .checked_sub(protocol_fee)
+        .unwrap()
+        .checked_sub(creator_fee)
+        .unwrap();
     (winner_share, treasury_share, creator_fee)
 }
 

@@ -195,12 +195,20 @@ fn cannot_void_same_code_twice() {
     };
 
     // First void succeeds.
-    let msg1 = Message::new_with_blockhash(&[void_ix()], Some(&creator.pubkey()), &svm.latest_blockhash());
+    let msg1 = Message::new_with_blockhash(
+        &[void_ix()],
+        Some(&creator.pubkey()),
+        &svm.latest_blockhash(),
+    );
     let tx1 = VersionedTransaction::try_new(VersionedMessage::Legacy(msg1), &[&creator]).unwrap();
     svm.send_transaction(tx1).expect("first void");
 
     // Second void on same code fails — RedeemedCode PDA already exists.
-    let msg2 = Message::new_with_blockhash(&[void_ix()], Some(&creator.pubkey()), &svm.latest_blockhash());
+    let msg2 = Message::new_with_blockhash(
+        &[void_ix()],
+        Some(&creator.pubkey()),
+        &svm.latest_blockhash(),
+    );
     let tx2 = VersionedTransaction::try_new(VersionedMessage::Legacy(msg2), &[&creator]).unwrap();
     let res = svm.send_transaction(tx2);
     assert!(
@@ -323,7 +331,8 @@ fn cannot_void_a_redeemed_code() {
         }
         .data(),
     };
-    let msg = Message::new_with_blockhash(&[redeem_ix], Some(&buyer.pubkey()), &svm.latest_blockhash());
+    let msg =
+        Message::new_with_blockhash(&[redeem_ix], Some(&buyer.pubkey()), &svm.latest_blockhash());
     let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&buyer]).unwrap();
     svm.send_transaction(tx).expect("buyer redeem");
 
@@ -343,7 +352,8 @@ fn cannot_void_a_redeemed_code() {
         }
         .data(),
     };
-    let msg = Message::new_with_blockhash(&[void_ix], Some(&creator.pubkey()), &svm.latest_blockhash());
+    let msg =
+        Message::new_with_blockhash(&[void_ix], Some(&creator.pubkey()), &svm.latest_blockhash());
     let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&creator]).unwrap();
     let res = svm.send_transaction(tx);
     assert!(res.is_err(), "void after redeem must fail (PDA exists)");
