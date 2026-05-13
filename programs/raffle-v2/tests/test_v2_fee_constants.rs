@@ -28,12 +28,10 @@ use {
     anchor_lang::{InstructionData, ToAccountMetas},
     common::*,
     raffle_v2::{
-        accounts::CreatePrivatePool as CreateAccs,
-        instruction::CreatePrivatePool as CreateArgs,
+        accounts::CreatePrivatePool as CreateAccs, instruction::CreatePrivatePool as CreateArgs,
         state::AccessMode,
     },
     solana_instruction::Instruction,
-    solana_keypair::Keypair,
     solana_message::{Message, VersionedMessage},
     solana_pubkey::Pubkey,
     solana_signer::Signer,

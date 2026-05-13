@@ -14,7 +14,7 @@
 //!   4. fast-forward past close_time
 //!   5. commit_draw_public (binds randomness account; refunds caller from fee)
 //!   6. mock the Switchboard randomness account (value=42 → winner_id = 42)
-//!   7. settle_draw_public (bob's batch wins; payouts split 99.5%/0.5%-vrf)
+//!   7. settle_draw_public (bob's batch wins; payouts split 99%/1%-vrf)
 //!   8. reopen_public_pool (round 2 opens at round1.close + DURATION_WEEKLY)
 //!   9. buy_ticket_public in round 2 (verify the new pool actually accepts buys)
 
@@ -246,8 +246,8 @@ fn full_public_pool_lifecycle_completes_two_rounds() {
     set_test_slot(&mut svm, reveal_slot);
 
     // ====================================================================
-    // 7. settle_draw_public — Bob wins, gets 99.5% of pot, treasury gets
-    //    0.5% - vrf_paid (= 5_000_000 - 2_000_000 = 3_000_000)
+    // 7. settle_draw_public — Bob wins, gets 99% of pot, treasury gets
+    //    1% - vrf_paid (= 10_000_000 - 2_000_000 = 8_000_000)
     // ====================================================================
     let bob_balance_before = svm.get_balance(&bob.pubkey()).unwrap();
     let treasury_before = svm.get_balance(&treasury).unwrap_or(0);

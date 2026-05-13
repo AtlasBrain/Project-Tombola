@@ -180,14 +180,14 @@ fn retry_draw_from_open_state_fails() {
 
 #[test]
 fn retry_then_recommit_caps_refund_at_remaining_protocol_fee() {
-    // 100 tickets pot = 1 SOL. Protocol fee = 5_000_000. First commit
-    // refunded 2_000_000 (VRF_COST_LAMPORTS). Remaining fee budget after
-    // first commit = 3_000_000.
+    // 100 tickets pot = 1 SOL. Protocol fee = 10_000_000 (100 bps). First
+    // commit refunded 2_000_000 (VRF_COST_LAMPORTS). Remaining fee budget
+    // after first commit = 8_000_000.
     //
     // Retry, then second commit. Second refund must be min(VRF_COST,
-    // remaining) = min(2_000_000, 3_000_000) = 2_000_000.
+    // remaining) = min(2_000_000, 8_000_000) = 2_000_000.
     // Cumulative vrf_paid = 4_000_000. settle's treasury_share would be
-    // protocol_fee - vrf_paid = 1_000_000.
+    // protocol_fee - vrf_paid = 6_000_000.
     let mut setup = setup_committed_pool(&[50, 50]);
 
     let p1 = read_pool(&setup.svm, setup.pool);
@@ -206,7 +206,7 @@ fn retry_then_recommit_caps_refund_at_remaining_protocol_fee() {
 
     let p2 = read_pool(&setup.svm, setup.pool);
     let pot = 100u64 * TICKET_PRICE_LAMPORTS;
-    let protocol_fee = pot * 50 / 10_000;
+    let protocol_fee = pot * 100 / 10_000;
     assert_eq!(p2.state, PoolState::AwaitingVrf);
     assert_eq!(p2.vrf_request, Some(new_randomness));
     assert_eq!(

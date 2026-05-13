@@ -115,8 +115,8 @@ fn fast_forward_past_close(svm: &mut litesvm::LiteSVM) {
 fn commit_draw_transitions_open_to_awaiting_vrf_and_records_randomness_account() {
     let (mut svm, _, pool) = svm_with_weekly_pool_open();
     let buyer = fresh_funded_buyer(&mut svm, 2_000_000_000);
-    // Pot of 100 tickets = 1 SOL = 1e9 lamports. Protocol fee at 50bps = 5e6
-    // lamports = 0.005 SOL. Comfortably above VRF_COST_LAMPORTS (2e6) so the
+    // Pot of 100 tickets = 1 SOL = 1e9 lamports. Protocol fee at 100bps = 1e7
+    // lamports = 0.01 SOL. Comfortably above VRF_COST_LAMPORTS (2e6) so the
     // caller refund will be the full cap.
     buy(&mut svm, pool, 0, &buyer, 100).expect("buy 100");
 
@@ -254,9 +254,9 @@ fn commit_draw_refunds_caller_from_pool_when_fee_covers_cost() {
 fn commit_draw_caller_pays_shortfall_when_pool_fee_is_below_cost() {
     let (mut svm, _, pool) = svm_with_weekly_pool_open();
     let buyer = fresh_funded_buyer(&mut svm, 1_000_000_000);
-    // Buy only 10 tickets → pot = 0.1 SOL = 1e8 lamports → fee = 5e5 lamports
-    // = 0.0005 SOL. VRF_COST_LAMPORTS = 2e6 = 0.002 SOL → shortfall = 1.5e6.
-    // Caller is refunded only 5e5 from the pool; their net wallet change
+    // Buy only 10 tickets → pot = 0.1 SOL = 1e8 lamports → fee = 1e6 lamports
+    // = 0.001 SOL. VRF_COST_LAMPORTS = 2e6 = 0.002 SOL → shortfall = 1e6.
+    // Caller is refunded only 1e6 from the pool; their net wallet change
     // (vs a no-refund baseline) reflects this partial coverage.
     buy(&mut svm, pool, 0, &buyer, 10).expect("buy 10");
     fast_forward_past_close(&mut svm);
@@ -267,7 +267,7 @@ fn commit_draw_caller_pays_shortfall_when_pool_fee_is_below_cost() {
     commit(&mut svm, pool, Pubkey::new_unique(), &caller).expect("commit");
 
     let pool_after = svm.get_balance(&pool).unwrap();
-    let expected_refund: u64 = 10 * TICKET_PRICE_LAMPORTS * 50 / 10_000; // 500_000
+    let expected_refund: u64 = 10 * TICKET_PRICE_LAMPORTS * 100 / 10_000; // 1_000_000
     assert_eq!(
         pool_before - pool_after,
         expected_refund,

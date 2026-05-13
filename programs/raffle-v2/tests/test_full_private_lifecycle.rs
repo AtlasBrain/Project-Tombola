@@ -10,7 +10,7 @@
 //!   5. fast-forward past close_time
 //!   6. commit_draw_private
 //!   7. mock VRF: value=8 → winner_id = 8 → bob's batch [3..=9] wins
-//!   8. settle_draw_private: bob 99% (winner) / treasury 0.5%-vrf / creator 1%
+//!   8. settle_draw_private: winner share / treasury (1%-vrf) / creator fee
 //!   9. verify all three payouts arrive at the right pubkeys
 
 #![allow(clippy::result_large_err)]

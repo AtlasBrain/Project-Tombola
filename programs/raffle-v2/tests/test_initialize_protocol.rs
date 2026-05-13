@@ -89,12 +89,12 @@ fn initialize_protocol_writes_config_fields() {
     assert_eq!(cfg.treasury, treasury, "treasury must equal arg");
     assert_eq!(cfg.vrf_oracle, vrf_oracle, "vrf_oracle must equal arg");
     assert_eq!(
-        cfg.protocol_fee_bps, 50,
-        "protocol fee must be 50 bps (spec § Payout split)"
+        cfg.protocol_fee_bps, 100,
+        "protocol fee must be 100 bps (1% — raised from v1's 50 bps for RaaS economics)"
     );
     assert_eq!(
-        cfg.max_creator_fee_bps, 500,
-        "max creator fee must be 500 bps"
+        cfg.max_creator_fee_bps, 3000,
+        "max creator fee must be 3000 bps (30% — raised from v1's 500 bps for RaaS)"
     );
     assert_ne!(
         cfg.bump, 0,

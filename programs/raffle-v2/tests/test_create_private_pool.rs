@@ -3,7 +3,7 @@
 //!     Open, close_time = now + duration
 //!   - duration < MIN_PRIVATE_DURATION_SECS (1h) → DurationTooShort
 //!   - duration > MAX_PRIVATE_DURATION_SECS (90d) → DurationTooLong
-//!   - creator_fee_bps > 500 → CreatorFeeTooHigh
+//!   - creator_fee_bps > 3000 → CreatorFeeTooHigh
 //!   - ticket_price = 0 → InvalidTicketPrice
 //!   - duplicate (creator, pool_id) → Anchor `init` constraint catches it
 
@@ -205,13 +205,13 @@ fn create_private_pool_with_creator_fee_above_cap_fails() {
         0,
         10_000_000,
         24 * 60 * 60,
-        501, // one bp above the 500 cap
+        3001, // one bp above the 3000 cap
         AccessMode::WhitelistMode,
         SAMPLE_ROOT,
     );
     assert!(
         fails_with_anchor_error(result, ERR_CREATOR_FEE_TOO_HIGH),
-        "expected CreatorFeeTooHigh (code {}) for fee = 501",
+        "expected CreatorFeeTooHigh (code {}) for fee = 3001",
         ERR_CREATOR_FEE_TOO_HIGH,
     );
 }

@@ -154,7 +154,9 @@ fn reopening_weekly_does_not_touch_a_separately_initialized_biweekly_counter() {
     // Initialize both Weekly (pool_type=0) and Biweekly (pool_type=1).
     // Resolve weekly only. Reopen weekly. Confirm biweekly's counter
     // is still at round 1 (untouched).
-    use raffle_v2::accounts::{CommitDrawPublic as CommitAccs, InitializePublicPool as InitPoolAccs};
+    use raffle_v2::accounts::{
+        CommitDrawPublic as CommitAccs, InitializePublicPool as InitPoolAccs,
+    };
     use raffle_v2::instruction::{
         CommitDrawPublic as CommitArgs, InitializePublicPool as InitPoolArgs,
     };

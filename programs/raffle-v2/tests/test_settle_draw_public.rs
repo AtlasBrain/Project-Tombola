@@ -1,6 +1,6 @@
 //! Step-4 tests for `settle_draw_public`. Cover:
 //!   - happy path: random=0 → winner_id=0 → first buyer wins; payouts split
-//!     winner 99.5% / treasury (0.5% - vrf_paid)
+//!     winner 99% / treasury (1% - vrf_paid)
 //!   - settle with wrong winning_batch (range doesn't contain winner_id)
 //!     fails with WrongWinningBatch
 //!   - settle before randomness ready (clock.slot != reveal_slot) fails with
@@ -87,8 +87,8 @@ fn read_pool(svm: &litesvm::LiteSVM, pool: Pubkey) -> raffle_v2::PublicPool {
 #[test]
 fn settle_draw_happy_path_pays_winner_995_and_treasury_05_minus_vrf() {
     // 100 tickets total: alice 50 (ids 0..=49), bob 50 (ids 50..=99). Pot
-    // = 1 SOL. Protocol fee at 50 bps = 5_000_000 lamports. vrf_paid was
-    // capped at VRF_COST_LAMPORTS = 2_000_000. Treasury share = 3_000_000.
+    // = 1 SOL. Protocol fee at 100 bps = 10_000_000 lamports. vrf_paid was
+    // capped at VRF_COST_LAMPORTS = 2_000_000. Treasury share = 8_000_000.
     let mut setup = setup_committed_pool(&[50, 50]);
 
     let reveal_slot = setup.commit_slot + 1;
@@ -125,8 +125,8 @@ fn settle_draw_happy_path_pays_winner_995_and_treasury_05_minus_vrf() {
     let pool_after = setup.svm.get_balance(&setup.pool).unwrap();
 
     let pot: u64 = 100 * TICKET_PRICE_LAMPORTS; // 1_000_000_000
-    let protocol_fee = pot * PROTOCOL_FEE_BPS as u64 / 10_000; // 5_000_000
-    let winner_share = pot - protocol_fee; // 995_000_000
+    let protocol_fee = pot * PROTOCOL_FEE_BPS as u64 / 10_000; // 10_000_000
+    let winner_share = pot - protocol_fee; // 990_000_000
 
     let p = read_pool(&setup.svm, setup.pool);
     let treasury_share = protocol_fee
@@ -136,7 +136,7 @@ fn settle_draw_happy_path_pays_winner_995_and_treasury_05_minus_vrf() {
     assert_eq!(
         alice_after - alice_before,
         winner_share,
-        "winner gains exactly 99.5% of pot"
+        "winner gains exactly 99% of pot"
     );
     assert_eq!(
         treasury_after - treasury_before,

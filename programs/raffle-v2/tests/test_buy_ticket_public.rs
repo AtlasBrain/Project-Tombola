@@ -87,7 +87,11 @@ fn read_pool(svm: &litesvm::LiteSVM, pool: Pubkey) -> raffle_v2::PublicPool {
     anchor_lang::AccountDeserialize::try_deserialize(&mut acc.data.as_slice()).unwrap()
 }
 
-fn read_batch(svm: &litesvm::LiteSVM, pool: Pubkey, first_ticket_id: u64) -> raffle_v2::TicketBatch {
+fn read_batch(
+    svm: &litesvm::LiteSVM,
+    pool: Pubkey,
+    first_ticket_id: u64,
+) -> raffle_v2::TicketBatch {
     let acc = svm
         .get_account(&batch_pda(&pool, first_ticket_id))
         .expect("batch exists");
