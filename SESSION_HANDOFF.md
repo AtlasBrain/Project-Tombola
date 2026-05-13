@@ -316,3 +316,32 @@ Verified by `test_ticket_id_arithmetic_fuzz` properties P4–P7 across ~3 500 bo
 - [sdk/src/client.ts](sdk/src/client.ts) — RaffleClient facade.
 - [sdk/src/generated/](sdk/src/generated/) — Codama output.
 - [tests/surfpool_smoke.test.ts](tests/surfpool_smoke.test.ts) — devnet-gated lifecycle test.
+
+---
+
+## RaaS Plan 1 — Program v2 (COMPLETE except devnet deploy)
+
+Forked v1 program into `programs/raffle-v2/`. Three deltas only:
+- `PROTOCOL_FEE_BPS: 50 → 100` (1%)
+- `MAX_CREATOR_FEE_BPS: 500 → 3000` (30%)
+- New `void_invite_code` instruction (creator-only, Merkle-proven, sentinel-PDA single-use)
+
+### State
+- v1 program (`qWyk54XHmEaRhYCuuhoEPKSWRnucyiUiVJGZJFvZB1M`): FROZEN. Untouched, still buildable from `programs/raffle/`.
+- v2 program (`AVbducCFnioqM8j8S6DVe6xK3DS79Bf7ciVVv8d37XLQ`): built and tested locally. Keypair at `target/deploy/raffle_v2-keypair.json`. **NOT yet deployed to devnet** (Phase E deferred per user choice).
+- v2 SDK: `sdk-v2/` with regenerated Codama client + handwritten `voidInviteCode`.
+- Tests: 102 raffle_v2 program tests + 37 sdk-v2 unit tests, all green. `cargo fmt`, `cargo clippy`, `yarn build:ts`, `yarn lint` all clean.
+
+### Audit pack
+- `docs/audit/2026-05-13-v2-diff.md` — diff vs v1, audit scope.
+- Audit quote target: $10-15k, 2-3 weeks.
+
+### Deferred from Plan 1
+- Phase E (Tasks 20-21): devnet deploy + smoke test. Run when ready — `scripts/deploy.ts` can be cloned to `scripts/deploy-v2.ts` and pointed at `sdk-v2/`.
+
+### Next
+- RaaS Plan 2: Frontend MVP (tenant layer, onboarding, Public pool flow end-to-end). Defers until Plan 1 audit kickoff.
+- RaaS Plan 3: Frontend depth. Sequenced after Plan 2.
+
+### Open items
+- Mainnet deploy gated on (a) audit sign-off and (b) legal jurisdictional wrapper (deferred per user, "I'll check later").
