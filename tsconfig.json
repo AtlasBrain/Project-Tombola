@@ -17,6 +17,6 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": false
   },
-  "include": ["sdk/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"],
+  "include": ["sdk/**/*.ts", "sdk-v2/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"],
   "exclude": ["node_modules", "target"]
 }

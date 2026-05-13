@@ -8,9 +8,10 @@
     "node": ">=20"
   },
   "scripts": {
-    "lint:fix": "prettier \"sdk/**/*.ts\" \"scripts/**/*.ts\" \"tests/**/*.ts\" -w",
-    "lint": "prettier \"sdk/**/*.ts\" \"scripts/**/*.ts\" \"tests/**/*.ts\" --check",
+    "lint:fix": "prettier \"sdk/**/*.ts\" \"sdk-v2/**/*.ts\" \"scripts/**/*.ts\" \"tests/**/*.ts\" -w",
+    "lint": "prettier \"sdk/**/*.ts\" \"sdk-v2/**/*.ts\" \"scripts/**/*.ts\" \"tests/**/*.ts\" --check",
     "codegen": "tsx scripts/codegen.ts",
+    "codegen-v2": "tsx scripts/codegen-v2.ts",
     "build:ts": "tsc -p tsconfig.json --noEmit",
     "build:local": "NO_DNA=1 anchor build && cargo build-sbf --manifest-path programs/sb-mock/Cargo.toml --features localnet-mock",
     "test:unit": "vitest run --config vitest.config.ts",
