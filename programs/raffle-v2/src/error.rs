@@ -67,4 +67,10 @@ pub enum ErrorCode {
     NotPoolCreator, // 6023
     #[msg("Cannot void a code after pool has been drawn or settled")]
     PoolNotActiveForVoid, // 6024
+
+    // ----- v2: PublicMode (Plan 1.5) -----
+    #[msg("merkle_root must be all-zero for PublicMode pools")]
+    MerkleRootMustBeZeroForPublic, // 6025
+    #[msg("This instruction requires a PublicMode pool")]
+    PoolNotInPublicMode, // 6026
 }
