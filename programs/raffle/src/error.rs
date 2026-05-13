@@ -61,4 +61,16 @@ pub enum ErrorCode {
     // ----- step 10 -----
     #[msg("close_empty_private_pool requires total_tickets == 0")]
     NonEmptyPool, // 6022
+
+    // ----- post-audit C-2 (D-072) -----
+    #[msg("Randomness account's seed_slot is older than the pool's commit_slot")]
+    StaleRandomness, // 6023
+
+    // ----- post-audit important findings (D-073) -----
+    #[msg("Merkle proof length exceeds MAX_PROOF_LEN (32)")]
+    ProofTooLong, // 6024
+    #[msg("close_empty_private_pool requires Open+past-close OR Resolved state")]
+    InvalidCloseState, // 6025
+    #[msg("Randomness account owner is not the Switchboard On-Demand program")]
+    RandomnessAccountWrongOwner, // 6026
 }

@@ -59,12 +59,28 @@ pub fn handler(ctx: Context<ReopenPublicPool>, pool_type: u8) -> Result<()> {
     };
 
     let now = Clock::get()?.unix_timestamp;
-    let new_close = ctx
+    let naive_new_close = ctx
         .accounts
         .previous_pool
         .close_time
         .checked_add(duration)
         .ok_or(ErrorCode::Overflow)?;
+    // D-073 / I-2: under long operator lag the spec's `previous.close_time +
+    // duration` can produce a `new_close` that is already in the past. The
+    // resulting round opens with `close_time < now`, immediately commits with
+    // zero tickets (no buys possible), and reopens — cascading multiple
+    // zero-ticket Resolved rounds in quick succession. Snap forward so the
+    // new round always gets a full `duration` of trading window:
+    //
+    //   if naive < now → new_close = now + duration
+    //   else            → new_close = naive (steady-state behaviour)
+    //
+    // Spec deviation documented in DESIGN_DECISIONS.md D-073.
+    let new_close = if naive_new_close <= now {
+        now.checked_add(duration).ok_or(ErrorCode::Overflow)?
+    } else {
+        naive_new_close
+    };
     let new_round = ctx
         .accounts
         .counter

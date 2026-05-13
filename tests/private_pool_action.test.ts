@@ -100,7 +100,7 @@ describe("decidePrivatePoolAction — AwaitingVrf", () => {
     });
   });
 
-  it("declares stuck after retry_timeout_secs elapsed", () => {
+  it("recommends retry after retry_timeout_secs elapsed (D-072/D-073)", () => {
     const out = decidePrivatePoolAction(
       input({
         state: 1,
@@ -110,7 +110,7 @@ describe("decidePrivatePoolAction — AwaitingVrf", () => {
         revealedValue: null,
       }),
     );
-    expect(out).toEqual({ kind: "stuck" });
+    expect(out).toEqual({ kind: "retry" });
   });
 
   it("flags anomaly when AwaitingVrf but vrfRequest is None", () => {
@@ -133,10 +133,13 @@ describe("decidePrivatePoolAction — AwaitingVrf", () => {
         revealedValue: 99n,
       }),
     );
-    expect(out).toEqual({ kind: "stuck" });
+    expect(out.kind).toBe("stuck");
+    if (out.kind === "stuck") {
+      expect(out.reason).toMatch(/total_tickets == 0/);
+    }
   });
 
-  it("respects custom retryTimeoutSecs override", () => {
+  it("respects custom retryTimeoutSecs override (then recommends retry)", () => {
     const out = decidePrivatePoolAction(
       input({
         state: 1,
@@ -147,7 +150,7 @@ describe("decidePrivatePoolAction — AwaitingVrf", () => {
         retryTimeoutSecs: 100n,
       }),
     );
-    expect(out).toEqual({ kind: "stuck" }); // 1500 > 1000 + 100
+    expect(out).toEqual({ kind: "retry" }); // 1500 > 1000 + 100
   });
 });
 

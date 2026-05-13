@@ -121,6 +121,63 @@ fn reopen_weekly_after_resolution_creates_round_two_with_correct_close_time() {
     );
 }
 
+/// D-073 / I-2: when reopen runs many durations late (operator outage),
+/// the naive `previous.close_time + duration` would land in the past. Snap
+/// forward: new_close = now + duration, giving the new round a full
+/// trading window. Prevents cascading zero-ticket rounds.
+#[test]
+fn reopen_snaps_close_time_forward_when_naive_would_be_in_past() {
+    let (mut svm, payer, round1_pool) = svm_with_resolved_round_one();
+
+    // Round 1 close_time = TEST_CLOCK_UNIX + 7d (see svm_with_weekly_pool_open).
+    // svm_with_resolved_round_one fast-forwards to TEST_CLOCK_UNIX + 8d.
+    // Naive new_close would be TEST_CLOCK_UNIX + 14d.
+    //
+    // Now jump the clock to TEST_CLOCK_UNIX + 30d (~3 weeks past the naive
+    // close). Snap-forward should kick in: new_close = now + DURATION_WEEKLY.
+    let mut clock = svm.get_sysvar::<anchor_lang::solana_program::clock::Clock>();
+    let lag_unix = TEST_CLOCK_UNIX + 30 * 86_400;
+    clock.unix_timestamp = lag_unix;
+    svm.set_sysvar(&clock);
+
+    let r1 = read_pool(&svm, round1_pool);
+    assert_eq!(r1.close_time, TEST_CLOCK_UNIX + 7 * 86_400);
+
+    reopen(&mut svm, 0, 1, &payer).expect("reopen weekly after long operator lag");
+
+    let round2_pool = pool_pda(0, 2);
+    let r2 = read_pool(&svm, round2_pool);
+    assert_eq!(
+        r2.close_time,
+        lag_unix + DURATION_WEEKLY,
+        "snap-forward: new_close = now + DURATION_WEEKLY"
+    );
+    assert!(r2.close_time > r2.open_time);
+    assert!(
+        r2.close_time > lag_unix,
+        "new close_time strictly in the future after snap"
+    );
+}
+
+/// In steady state (operator hits reopen well before naive new_close), the
+/// behaviour matches the spec exactly: new_close = previous.close + duration.
+#[test]
+fn reopen_uses_naive_close_time_in_steady_state() {
+    let (mut svm, payer, round1_pool) = svm_with_resolved_round_one();
+    // svm_with_resolved_round_one leaves clock at TEST_CLOCK_UNIX + 8d.
+    // Naive new_close = TEST_CLOCK_UNIX + 14d, which is in the future. No snap.
+
+    let r1 = read_pool(&svm, round1_pool);
+    let expected_naive = r1.close_time + DURATION_WEEKLY;
+    reopen(&mut svm, 0, 1, &payer).expect("reopen");
+
+    let r2 = read_pool(&svm, pool_pda(0, 2));
+    assert_eq!(
+        r2.close_time, expected_naive,
+        "steady-state: spec behaviour preserved"
+    );
+}
+
 #[test]
 fn reopen_before_previous_round_resolved_fails() {
     // Round 1 still in Open state — can't reopen yet.

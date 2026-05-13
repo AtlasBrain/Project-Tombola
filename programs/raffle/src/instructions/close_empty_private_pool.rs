@@ -2,12 +2,15 @@ use anchor_lang::prelude::*;
 
 use crate::constants::*;
 use crate::error::ErrorCode;
-use crate::state::PrivatePool;
+use crate::state::{PoolState, PrivatePool};
 
 #[derive(Accounts)]
 pub struct CloseEmptyPrivatePool<'info> {
     /// Anchor's `close = creator` constraint zeroes the account and refunds
-    /// rent to the creator. Constraint also enforces `total_tickets == 0`.
+    /// rent to the creator. Account-context constraints enforce
+    /// `total_tickets == 0` and creator-binding. The state-machine gate
+    /// (`Resolved` OR `Open` past `close_time`) lives in the handler because
+    /// `Clock` access requires sysvar resolution.
     #[account(
         mut,
         close = creator,
@@ -24,9 +27,27 @@ pub struct CloseEmptyPrivatePool<'info> {
     pub creator: Signer<'info>,
 }
 
-pub fn handler(_ctx: Context<CloseEmptyPrivatePool>) -> Result<()> {
-    // Stub — RED phase. Anchor's `close = creator` does the actual rent
-    // refund + zero-out automatically; the handler body has no work.
-    let _ = ErrorCode::NonEmptyPool;
+pub fn handler(ctx: Context<CloseEmptyPrivatePool>) -> Result<()> {
+    // D-073: enforce a state-machine gate. Without this, the creator could
+    // close an `Open` pool BEFORE its `close_time` and abandon ticket buyers
+    // mid-window (here mid-window is "before any ticket was redeemed," but
+    // the principle holds — close_empty is for *post-window-empty* cleanup
+    // or for *post-resolve-empty* cleanup, not for pre-window withdrawal).
+    //
+    // Allowed states for close:
+    //   - `Resolved`           — terminal; pool is done, rent reclaimable.
+    //   - `Open` past close    — the window passed with zero tickets; cleanup.
+    //
+    // Disallowed:
+    //   - `Open` before close  — pool may still receive tickets.
+    //   - `AwaitingVrf`        — a 0-ticket pool can't reach this state
+    //                            (commit fast-paths to Resolved), but reject
+    //                            defensively in case any future code path
+    //                            allows it.
+    let pool = &ctx.accounts.pool;
+    let now = Clock::get()?.unix_timestamp;
+    let allowed = matches!(pool.state, PoolState::Resolved)
+        || (matches!(pool.state, PoolState::Open) && now >= pool.close_time);
+    require!(allowed, ErrorCode::InvalidCloseState);
     Ok(())
 }

@@ -32,6 +32,8 @@ use {
 const ERR_WRONG_WINNING_BATCH: u32 = 6012;
 const ERR_RANDOMNESS_NOT_READY: u32 = 6011;
 const ERR_RANDOMNESS_MISMATCH: u32 = 6009;
+const ERR_STALE_RANDOMNESS: u32 = 6023;
+const ERR_RANDOMNESS_WRONG_OWNER: u32 = 6026;
 
 fn fails_with_anchor_error(result: litesvm::types::TransactionResult, expected_code: u32) -> bool {
     match result {
@@ -262,4 +264,120 @@ fn settle_with_wrong_randomness_account_fails() {
         "expected RandomnessAccountMismatch (code {}) when randomness != committed",
         ERR_RANDOMNESS_MISMATCH,
     );
+}
+
+/// C-2 / D-072: settle must reject a randomness account whose `seed_slot`
+/// predates the pool's `commit_slot`. This blocks an attacker from binding
+/// the pool to a pre-staged randomness account that was committed BEFORE
+/// the raffle's own commit_draw ran (defense-in-depth on top of the
+/// `randomness_account == pool.vrf_request` pubkey check).
+#[test]
+fn settle_with_stale_seed_slot_fails() {
+    let mut setup = setup_committed_pool(&[50, 50]);
+    let reveal_slot = setup.commit_slot + 1;
+    // Adversary seeds the bound randomness account with seed_slot ONE
+    // BEFORE our commit_slot. Without the read_seed_slot check this would
+    // settle normally (the discriminator + reveal_slot + key all match).
+    let stale_seed_slot = setup.commit_slot - 1;
+    mock_switchboard_randomness(
+        &mut setup.svm,
+        setup.randomness_pk,
+        stale_seed_slot,
+        reveal_slot,
+        0,
+    );
+    set_test_slot(&mut setup.svm, reveal_slot);
+
+    let alice_pubkey = setup.buyers[0].pubkey();
+    let alice_batch = setup.batch_for(0, &[50, 50]);
+    let caller = fresh_funded_buyer(&mut setup.svm, 100_000_000);
+
+    let result = settle(
+        &mut setup.svm,
+        setup.pool,
+        alice_batch,
+        alice_pubkey,
+        setup.treasury,
+        setup.randomness_pk,
+        &caller,
+    );
+    assert!(
+        fails_with_anchor_error(result, ERR_STALE_RANDOMNESS),
+        "expected StaleRandomness (code {}) when seed_slot < commit_slot",
+        ERR_STALE_RANDOMNESS,
+    );
+}
+
+/// D-073: settle must reject a randomness account whose owner is NOT
+/// the Switchboard On-Demand program. Defense-in-depth on top of the
+/// 8-byte discriminator check in `vrf::read_revealed_value`.
+#[test]
+fn settle_with_wrong_randomness_owner_fails() {
+    let mut setup = setup_committed_pool(&[50, 50]);
+    let reveal_slot = setup.commit_slot + 1;
+    // Mock the data correctly...
+    mock_switchboard_randomness(
+        &mut setup.svm,
+        setup.randomness_pk,
+        setup.commit_slot,
+        reveal_slot,
+        0,
+    );
+    // ...then overwrite the owner to the system program (a forged
+    // randomness account masquerading as Switchboard).
+    let mut acc = setup.svm.get_account(&setup.randomness_pk).unwrap();
+    const SYSTEM_PROGRAM_ID: Pubkey = solana_pubkey::pubkey!("11111111111111111111111111111111");
+    acc.owner = SYSTEM_PROGRAM_ID;
+    setup.svm.set_account(setup.randomness_pk, acc).unwrap();
+    set_test_slot(&mut setup.svm, reveal_slot);
+
+    let alice_pubkey = setup.buyers[0].pubkey();
+    let alice_batch = setup.batch_for(0, &[50, 50]);
+    let caller = fresh_funded_buyer(&mut setup.svm, 100_000_000);
+    let result = settle(
+        &mut setup.svm,
+        setup.pool,
+        alice_batch,
+        alice_pubkey,
+        setup.treasury,
+        setup.randomness_pk,
+        &caller,
+    );
+    assert!(
+        fails_with_anchor_error(result, ERR_RANDOMNESS_WRONG_OWNER),
+        "expected RandomnessAccountWrongOwner (code {}) when owner != SB",
+        ERR_RANDOMNESS_WRONG_OWNER,
+    );
+}
+
+/// Same-tx bundling: when SB commit_ix runs in the same tx as raffle
+/// commit_draw, seed_slot equals commit_slot. Settle must succeed
+/// (the check is `seed_slot >= commit_slot`, equality allowed).
+#[test]
+fn settle_with_seed_slot_equal_to_commit_slot_succeeds() {
+    let mut setup = setup_committed_pool(&[50, 50]);
+    let reveal_slot = setup.commit_slot + 1;
+    mock_switchboard_randomness(
+        &mut setup.svm,
+        setup.randomness_pk,
+        setup.commit_slot, // equality is the expected real-world case
+        reveal_slot,
+        0,
+    );
+    set_test_slot(&mut setup.svm, reveal_slot);
+
+    let alice_pubkey = setup.buyers[0].pubkey();
+    let alice_batch = setup.batch_for(0, &[50, 50]);
+    let caller = fresh_funded_buyer(&mut setup.svm, 100_000_000);
+
+    settle(
+        &mut setup.svm,
+        setup.pool,
+        alice_batch,
+        alice_pubkey,
+        setup.treasury,
+        setup.randomness_pk,
+        &caller,
+    )
+    .expect("settle succeeds when seed_slot == commit_slot");
 }

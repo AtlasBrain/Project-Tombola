@@ -17,6 +17,7 @@ export * from "./initializePublicPool";
 export * from "./redeemInviteCodeOneTicket";
 export * from "./redeemInviteCodeWhitelist";
 export * from "./reopenPublicPool";
+export * from "./retryDrawPrivate";
 export * from "./retryDrawPublic";
 export * from "./settleDrawPrivate";
 export * from "./settleDrawPublic";

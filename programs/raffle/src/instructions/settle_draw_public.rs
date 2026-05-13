@@ -40,7 +40,10 @@ pub struct SettleDrawPublic<'info> {
 
     /// The Switchboard On-Demand `RandomnessAccountData` PDA, must match the
     /// one stored at commit time (`pool.vrf_request`).
-    /// CHECK: validated by pubkey match + raw-bytes parse in `crate::vrf`.
+    /// CHECK: address-bound to `pool.vrf_request` in handler; owner-bound to
+    /// `SWITCHBOARD_PROGRAM_ID` here (D-073 — defense-in-depth on top of the
+    /// 8-byte discriminator check in `crate::vrf::read_revealed_value`).
+    #[account(owner = SWITCHBOARD_PROGRAM_ID @ ErrorCode::RandomnessAccountWrongOwner)]
     pub randomness_account: UncheckedAccount<'info>,
 
     /// Permissionless. Caller pays only the tx fee.
@@ -66,6 +69,21 @@ pub fn handler(ctx: Context<SettleDrawPublic>, _pool_type: u8, _round: u64) -> R
         ctx.accounts.randomness_account.key(),
         bound,
         ErrorCode::RandomnessAccountMismatch
+    );
+
+    // ---- Defense-in-depth: randomness account's seed_slot must be ≥ the
+    //      raffle's commit_slot. Without this check, an attacker who had a
+    //      pre-existing Switchboard randomness account from BEFORE this
+    //      round's commit_draw could (a) somehow get it pointed at by
+    //      pool.vrf_request — only possible via a pubkey collision or a
+    //      bug in commit_draw — and (b) replay it here. Equality is the
+    //      expected real-world case: client bundles raffle commit_draw and
+    //      Switchboard commit_ix in the same tx, so both write the same
+    //      slot. See D-072 and THREAT_MODEL.md row 3.
+    let seed_slot = vrf::read_seed_slot(&ctx.accounts.randomness_account.to_account_info())?;
+    require!(
+        seed_slot >= ctx.accounts.pool.commit_slot,
+        ErrorCode::StaleRandomness
     );
 
     // ---- Read random value (fails RandomnessNotReady if clock != reveal_slot) ----

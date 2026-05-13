@@ -39,9 +39,14 @@ export type PrivatePoolAction =
   | { kind: "settle"; winnerId: bigint }
   /** AwaitingVrf without a reveal yet, still inside the retry window. */
   | { kind: "poll"; secsToTimeout: bigint; vrfReq: Address }
-  /** AwaitingVrf longer than retry_timeout_secs with no reveal — private
-   *  pools have no on-chain retry path; daemon logs and pages a human. */
-  | { kind: "stuck" }
+  /** AwaitingVrf > retry_timeout_secs with no reveal — daemon calls
+   *  `retry_draw_private` to reset state back to Open (D-072 / D-073).
+   *  Pot stays in the pool PDA; the next sweep will recommit. */
+  | { kind: "retry" }
+  /** Anomalous AwaitingVrf state we cannot recover automatically. Reserved
+   *  for "should not happen on chain" branches. Keeper emits a STUCK error
+   *  and exits non-zero so GH Actions surfaces a red workflow run. */
+  | { kind: "stuck"; reason: string }
   /** Pool resolved. Private pools are one-shot (no reopen). */
   | { kind: "skip-resolved" }
   /** AwaitingVrf but vrf_request = None — should not happen on chain;
@@ -66,15 +71,25 @@ export function decidePrivatePoolAction(
       if (input.vrfRequest === null) return { kind: "anomaly-no-vrf" };
       if (input.revealedValue !== null) {
         if (input.totalTickets === 0n) {
-          // Defensive: a 0-ticket pool can't be in AwaitingVrf — commit
-          // skips Switchboard via the zero-ticket fast-path. Treat as stuck.
-          return { kind: "stuck" };
+          // A 0-ticket pool cannot legitimately reach AwaitingVrf —
+          // commit_draw_private fast-paths zero-ticket pools straight to
+          // Resolved. Hitting this branch implies on-chain corruption or
+          // an indexing bug: alert.
+          return {
+            kind: "stuck",
+            reason: "AwaitingVrf with revealed value but total_tickets == 0",
+          };
         }
         const winnerId = input.revealedValue % input.totalTickets;
         return { kind: "settle", winnerId };
       }
       const closeTimeoutSec = input.closeTime + retryTimeoutSecs;
-      if (input.nowSec >= closeTimeoutSec) return { kind: "stuck" };
+      if (input.nowSec >= closeTimeoutSec) {
+        // D-072 / D-073: retry_draw_private is now on chain. After the
+        // 1h window, anyone (including the keeper) can reset state →
+        // Open and unstick the pot for the next commit attempt.
+        return { kind: "retry" };
+      }
       return {
         kind: "poll",
         secsToTimeout: closeTimeoutSec - input.nowSec,

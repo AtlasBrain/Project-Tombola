@@ -165,6 +165,8 @@ export type SettleDrawPublicAsyncInput<
   /**
    * The Switchboard On-Demand `RandomnessAccountData` PDA, must match the
    * one stored at commit time (`pool.vrf_request`).
+   * `SWITCHBOARD_PROGRAM_ID` here (D-073 — defense-in-depth on top of the
+   * 8-byte discriminator check in `crate::vrf::read_revealed_value`).
    */
   randomnessAccount: Address<TAccountRandomnessAccount>;
   /** Permissionless. Caller pays only the tx fee. */
@@ -294,6 +296,8 @@ export type SettleDrawPublicInput<
   /**
    * The Switchboard On-Demand `RandomnessAccountData` PDA, must match the
    * one stored at commit time (`pool.vrf_request`).
+   * `SWITCHBOARD_PROGRAM_ID` here (D-073 — defense-in-depth on top of the
+   * 8-byte discriminator check in `crate::vrf::read_revealed_value`).
    */
   randomnessAccount: Address<TAccountRandomnessAccount>;
   /** Permissionless. Caller pays only the tx fee. */
@@ -413,6 +417,8 @@ export type ParsedSettleDrawPublicInstruction<
     /**
      * The Switchboard On-Demand `RandomnessAccountData` PDA, must match the
      * one stored at commit time (`pool.vrf_request`).
+     * `SWITCHBOARD_PROGRAM_ID` here (D-073 — defense-in-depth on top of the
+     * 8-byte discriminator check in `crate::vrf::read_revealed_value`).
      */
     randomnessAccount: TAccountMetas[5];
     /** Permissionless. Caller pays only the tx fee. */

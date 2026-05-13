@@ -29,6 +29,7 @@ pub use instructions::initialize_protocol::InitializeProtocol;
 pub use instructions::initialize_public_pool::InitializePublicPool;
 pub use instructions::redeem_invite_code::{RedeemInviteCodeOneTicket, RedeemInviteCodeWhitelist};
 pub use instructions::reopen_public_pool::ReopenPublicPool;
+pub use instructions::retry_draw_private::RetryDrawPrivate;
 pub use instructions::retry_draw_public::RetryDrawPublic;
 pub use instructions::settle_draw_private::SettleDrawPrivate;
 pub use instructions::settle_draw_public::SettleDrawPublic;
@@ -55,6 +56,8 @@ use instructions::redeem_invite_code::{
 };
 #[allow(unused_imports)]
 use instructions::reopen_public_pool::__client_accounts_reopen_public_pool;
+#[allow(unused_imports)]
+use instructions::retry_draw_private::__client_accounts_retry_draw_private;
 #[allow(unused_imports)]
 use instructions::retry_draw_public::__client_accounts_retry_draw_public;
 #[allow(unused_imports)]
@@ -220,5 +223,15 @@ pub mod raffle {
     /// rent to the creator (spec line 105).
     pub fn close_empty_private_pool(ctx: Context<CloseEmptyPrivatePool>) -> Result<()> {
         super::instructions::close_empty_private_pool::handler(ctx)
+    }
+
+    /// Resets a private pool stuck in `AwaitingVrf` back to `Open` so a new
+    /// `commit_draw_private` can run. Callable only after
+    /// `RETRY_TIMEOUT_SECS` (1 hour, D-033) has elapsed past `close_time`.
+    /// Permissionless. Mirror of `retry_draw_public` — exists because
+    /// private pools have no reopen path, so without this instruction a
+    /// Switchboard stall would lock the pot permanently.
+    pub fn retry_draw_private(ctx: Context<RetryDrawPrivate>) -> Result<()> {
+        super::instructions::retry_draw_private::handler(ctx)
     }
 }

@@ -32,6 +32,7 @@ use {
 const ERR_POOL_CLOSED: u32 = 6004;
 const ERR_INVALID_MERKLE_PROOF: u32 = 6020;
 const ERR_WRONG_ACCESS_MODE: u32 = 6021;
+const ERR_PROOF_TOO_LONG: u32 = 6024;
 
 const SYSTEM_PROGRAM_ID: Pubkey = solana_pubkey::pubkey!("11111111111111111111111111111111");
 
@@ -203,6 +204,25 @@ fn redeem_whitelist_on_one_code_per_ticket_pool_fails() {
         fails_with_anchor_error(result, ERR_WRONG_ACCESS_MODE),
         "expected WrongAccessMode (code {}) calling whitelist handler on OneCodePerTicket pool",
         ERR_WRONG_ACCESS_MODE,
+    );
+}
+
+/// D-073: proof longer than `MAX_PROOF_LEN` (32) is rejected before any
+/// keccak work happens. Bounds the per-instruction CU cost auditors must
+/// reason about.
+#[test]
+fn redeem_with_oversized_proof_fails() {
+    let (mut svm, _, pool, _) = svm_with_private_pool(AccessMode::WhitelistMode);
+    let codes = sample_codes();
+
+    let buyer = fresh_funded_buyer(&mut svm, 100_000_000);
+    // 33 sibling hashes — one over the limit.
+    let oversized: Vec<[u8; 32]> = (0..33).map(|i| [i as u8; 32]).collect();
+    let result = redeem_whitelist(&mut svm, pool, &buyer, codes[0].to_vec(), oversized);
+    assert!(
+        fails_with_anchor_error(result, ERR_PROOF_TOO_LONG),
+        "expected ProofTooLong (code {}) for >32 proof",
+        ERR_PROOF_TOO_LONG,
     );
 }
 

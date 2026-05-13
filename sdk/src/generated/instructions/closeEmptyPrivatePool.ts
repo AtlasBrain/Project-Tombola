@@ -104,7 +104,10 @@ export type CloseEmptyPrivatePoolInput<
 > = {
   /**
    * Anchor's `close = creator` constraint zeroes the account and refunds
-   * rent to the creator. Constraint also enforces `total_tickets == 0`.
+   * rent to the creator. Account-context constraints enforce
+   * `total_tickets == 0` and creator-binding. The state-machine gate
+   * (`Resolved` OR `Open` past `close_time`) lives in the handler because
+   * `Clock` access requires sysvar resolution.
    */
   pool: Address<TAccountPool>;
   /**
@@ -162,7 +165,10 @@ export type ParsedCloseEmptyPrivatePoolInstruction<
   accounts: {
     /**
      * Anchor's `close = creator` constraint zeroes the account and refunds
-     * rent to the creator. Constraint also enforces `total_tickets == 0`.
+     * rent to the creator. Account-context constraints enforce
+     * `total_tickets == 0` and creator-binding. The state-machine gate
+     * (`Resolved` OR `Open` past `close_time`) lives in the handler because
+     * `Clock` access requires sysvar resolution.
      */
     pool: TAccountMetas[0];
     /**
