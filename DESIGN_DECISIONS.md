@@ -723,7 +723,9 @@ These will be answered in the step where they apply, not silently:
 
 **Why:** Tenants need to revoke invite codes they regret distributing (e.g. sent to wrong person, code leaked, ban a buyer). Without on-chain enforcement, any wallet with the raw code can hit the program directly and redeem — frontend-only "soft void" provides no real guarantee. The PDA-based mechanism reuses existing single-use plumbing for zero new state design.
 
-**Rejected:** (a) backend co-signer "deny" pattern — requires Tombola backend to sign every redeem (chokepoint risk). (b) per-pool revoke counter — would require new account or larger state. (c) update Merkle root — invalidates all unredeemed codes, blunt instrument.
+**Rejected:** (a) backend co-signer "deny" pattern — requires Tombola backend to sign every redeem (chokepoint risk). (b) per-pool revoke counter — would require new account or larger state. (c) update Merkle root — invalidates all unredeemed codes, blunt instrument. (d) a dedicated `CodeAlreadyVoided` error variant — Anchor's `init` constraint already rejects re-init with a system-level account-already-in-use failure; adding a custom error duplicates that signal without adding clarity.
+
+**Note on `close_time` asymmetry:** the redeem path checks `now < pool.close_time` inside `redeem_common_gates`; `void_invite_code` does not. This is intentional and harmless. Once `close_time` passes, ticket sales are blocked by the redeem path's own check, so no new tickets can be minted from a non-voided code. Voiding remaining codes after close_time but before the draw commit is therefore a no-op operationally — it merely cleans up state. No risk surface is added.
 
 ## D-076: v1 and v2 share identical PDA seeds (no collision)
 

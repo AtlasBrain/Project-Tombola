@@ -7,15 +7,16 @@ use anchor_lang::prelude::*;
 #[account]
 #[derive(InitSpace)]
 pub struct ProtocolConfig {
-    /// Squads multisig 2-of-3 pubkey. Receives the 0.5% protocol fee on every
+    /// Squads multisig 2-of-3 pubkey. Receives the 1% protocol fee on every
     /// fulfilled draw. The program never treats this as a signer — only a
     /// transfer destination.
     pub treasury: Pubkey,
-    /// Hard-coded at 50 bps (0.5%). Stored on-chain so a future migration could
-    /// in principle change it via a new instruction; v1 has no such instruction.
+    /// Hard-coded at 100 bps (1.0%) for v2. Stored on-chain so a future
+    /// migration could in principle change it via a new instruction; v2 has
+    /// no such instruction.
     pub protocol_fee_bps: u16,
-    /// Hard cap for private-pool creator fee (500 bps = 5%). Used by
-    /// `create_private_pool` validation in step 8.
+    /// Hard cap for private-pool creator fee (3000 bps = 30%) for v2. Used by
+    /// `create_private_pool` validation.
     pub max_creator_fee_bps: u16,
     /// Switchboard On-Demand oracle account; consumed by `request_draw_*` from
     /// step 4 onward.
@@ -107,7 +108,7 @@ pub struct PrivatePool {
     pub open_time: i64,
     pub close_time: i64,
     pub ticket_price: u64,
-    /// 0–500 bps. Hard-capped at `MAX_CREATOR_FEE_BPS` at create time.
+    /// 0–3000 bps. Hard-capped at `MAX_CREATOR_FEE_BPS` at create time.
     pub creator_fee_bps: u16,
     pub access_mode: AccessMode,
     /// Merkle root of the keccak256-double-hashed code set (D-046, D-047).
