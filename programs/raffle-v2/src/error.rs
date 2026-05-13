@@ -47,7 +47,7 @@ pub enum ErrorCode {
     DurationTooShort, // 6016
     #[msg("Private pool duration exceeds the maximum (90 days)")]
     DurationTooLong, // 6017
-    #[msg("Creator fee exceeds the protocol cap (500 bps = 5%)")]
+    #[msg("Creator fee exceeds the protocol cap (3000 bps = 30%)")]
     CreatorFeeTooHigh, // 6018
     #[msg("Ticket price must be greater than zero")]
     InvalidTicketPrice, // 6019
