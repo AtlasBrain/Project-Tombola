@@ -61,4 +61,10 @@ pub enum ErrorCode {
     // ----- step 10 -----
     #[msg("close_empty_private_pool requires total_tickets == 0")]
     NonEmptyPool, // 6022
+
+    // ----- v2: void_invite_code -----
+    #[msg("Caller is not the pool creator")]
+    NotPoolCreator, // 6023
+    #[msg("Cannot void a code after pool has been drawn or settled")]
+    PoolNotActiveForVoid, // 6024
 }
