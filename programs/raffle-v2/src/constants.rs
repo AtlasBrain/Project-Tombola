@@ -16,9 +16,9 @@ pub const TICKET_PRICE_LAMPORTS: u64 = 10_000_000;
 
 // Fee schedule, in basis points. 10_000 bps = 100%.
 #[constant]
-pub const PROTOCOL_FEE_BPS: u16 = 50; // 0.50%
+pub const PROTOCOL_FEE_BPS: u16 = 100; // 1.00% — raised from v1's 50 bps for RaaS economics (D-RaaS-04)
 #[constant]
-pub const MAX_CREATOR_FEE_BPS: u16 = 500; // 5.00%
+pub const MAX_CREATOR_FEE_BPS: u16 = 3000; // 30.00% — raised from v1's 500 bps for streamer/influencer RaaS (D-RaaS-03)
 pub const BPS_DENOMINATOR: u64 = 10_000;
 
 // Round durations (seconds). Spec § Public pools, lines 30–34.
